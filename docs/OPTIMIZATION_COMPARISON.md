@@ -68,3 +68,25 @@ The pipelined path took about 7% less time in this sample. Call counts include r
 | 256 KiB | 7.839 | 12.681 |
 
 The uvloop retry hit a host disk-space error while WSL tried to create its swap disk. Linux performance remains unmeasured.
+
+## Rolling upload and completion wait rerun
+
+A fresh three-node TLS cluster completed all four combinations for the 256 × 256 workload, with four upload slots and 128-wide tiles. All products matched NumPy. There was one warm-up and one measured run per configuration.
+
+| Upload | Completion | Seconds | Client requests |
+|---|---|---:|---:|
+| Waves | Polling | 9.4631 | 152 |
+| Rolling | Polling | 9.7702 | 173 |
+| Waves | Completion wait | 9.7050 | 159 |
+| Rolling | Completion wait | 9.4472 | 172 |
+
+The timing spread was 0.323 seconds across the four configurations. This run verifies the combinations and does not establish a speed advantage. Repeat with `python -m benchmarks.compare_matrix_tiles --comparison combined --pairs 2`.
+
+## Scheduler rerun
+
+Three measured runs per policy followed one warm-up on each fresh coordinator. Every 256 × 256 product matched NumPy with 128-wide tiles and three TLS nodes. Locality increased the median share of worker input bytes served on the same node, with a wall-time difference under 1%.
+
+| Compute scheduler | Measured seconds | Median seconds | Median local share |
+|---|---|---:|---:|
+| Round robin | 9.3587, 9.6830, 9.6516 | 9.6516 | 37.5% |
+| Locality | 9.4620, 9.7171, 9.5854 | 9.5854 | 58.3% |
