@@ -36,6 +36,25 @@ Docker is not installed in the current validation environment, so these commands
 
 Use one coordinator and one unique node certificate per worker. Never copy a node private key to a different worker. Copy the CA certificate and each machine's own certificate/key over a secure channel.
 
+On Windows, `start-dsm.bat` in the repository root provides a menu to prepare a
+coordinator plus its local node, start a remote node, or open a client shell with
+the expected environment variables. The first setup creates `.venv`, installs
+the requirements, generates development certificates and private enrollment
+secrets, and adds an inbound private-profile firewall rule for TCP 8443 (Windows
+may request administrator approval). Keep the two coordinator windows running.
+Use menu option 2 to issue a unique node certificate and create a complete
+package under ignored `setup-packages\\`; use option 4 for a client package.
+Copy each package folder securely to the matching laptop, then use option 3 or
+5 there to install its certificate/key and enrollment secret automatically.
+The package includes private keys and enrollment secrets; send it only to the
+intended trusted machine and delete transfer copies afterward. The coordinator's
+master secrets remain in ignored `.dsm-local.env`.
+The generated coordinator certificate is valid for the DNS name `coordinator`,
+so ensure that name resolves to the coordinator's LAN IP on every remote
+machine. `start-dsm.bat` opens a client command shell; a client application or
+benchmark still needs to be run in that shell to perform a client registration
+and request.
+
 1. On the coordinator/development machine, generate the CA, server and client certificates, and unique node certificates:
 
    ```powershell

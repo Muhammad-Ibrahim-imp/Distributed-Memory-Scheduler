@@ -59,7 +59,8 @@ class DefaultScheduler(Scheduler):
 
         if not nodes:
             raise RuntimeError(
-                "No nodes available for placement."
+                "No nodes available for placement (the registry supplied no candidates; "
+                "nodes may be disconnected, missing a heartbeat, or excluded by a prior rejection)."
             )
 
         # Security state is refreshed for every decision.
@@ -74,16 +75,21 @@ class DefaultScheduler(Scheduler):
         )
 
         if not eligible_nodes:
-            snapshot = [
-                {
+            snapshot = []
+            for node in nodes:
+                reasons = []
+                if node.free_ram < object_size:
+                    reasons.append(f"free_ram {node.free_ram} < requested {object_size}")
+                if not SecurityPolicy.is_allowed(node):
+                    reasons.append(f"trust state is {node.security_state.value}")
+                snapshot.append({
                     "node_id": node.node_id,
                     "free_ram": node.free_ram,
                     "trust": node.security_state.value,
-                }
-                for node in nodes
-            ]
+                    "rejected_because": reasons or ["unknown eligibility rejection"],
+                })
             raise RuntimeError(
-                "No eligible node available for placement "
+                "No eligible node available for placement; candidate rejection reasons "
                 f"(size={object_size}, nodes={snapshot})."
             )
 
@@ -128,11 +134,25 @@ class DefaultScheduler(Scheduler):
                 if node.node_id not in excluded_node_ids
             ]
 
-        return self.select_node(
-            object_id=object_id,
-            object_size=object_size,
-            nodes=nodes,
-        )
+        if not nodes:
+            rejected = getattr(self.node_state_provider, "last_rejections", {})
+            excluded = sorted(excluded_node_ids or ())
+            raise RuntimeError(
+                "No nodes available for placement "
+                f"(candidate_rejections={rejected}, excluded_node_ids={excluded})."
+            )
+
+        try:
+            return self.select_node(
+                object_id=object_id,
+                object_size=object_size,
+                nodes=nodes,
+            )
+        except RuntimeError as exc:
+            rejected = getattr(self.node_state_provider, "last_rejections", {})
+            if rejected:
+                raise RuntimeError(f"{exc} candidate_rejections={rejected}.") from exc
+            raise
 
     def _refresh_security_state(
         self,

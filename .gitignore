@@ -28,8 +28,10 @@ data/
 *.sqlite.initialized
 logs/
 certs/
+setup-packages/
 .vscode/
 .env
 .env.*
 !.env.example
+.dsm-local.env
 repomix-output.xml

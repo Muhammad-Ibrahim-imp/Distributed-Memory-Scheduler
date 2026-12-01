@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 import asyncio
+import random
 from uuid import uuid4
 
 from common.protocol import dsm_pb2
@@ -32,7 +33,7 @@ class CoordinatorDSMProxy:
     async def _call(self, operation: str, object_id: str = "", size: int = 0, data: bytes = b""):
         if self.service.connection is None or not self.service.identity or not self.service.token:
             raise ConnectionError("worker has no authenticated coordinator connection")
-        for attempt in range(31):
+        for attempt in range(8):
             token = self.service.token
             env = dsm_pb2.Envelope()
             env.protocol_version = 1
@@ -64,14 +65,12 @@ class CoordinatorDSMProxy:
                 return response.compute_object_response
             error = code_to_error(response.error.code, response.error.message)
             if isinstance(error, TokenExpiredError):
-                async with self.service._refresh_lock:
-                    if self.service.token == token:
-                        await self.service._refresh(self.service.connection)
-            elif isinstance(error, RateLimitedError) and attempt < 30:
-                await asyncio.sleep(0.2)
+                await self.service._refresh(self.service.connection, expected_token=token)
+            elif isinstance(error, RateLimitedError) and attempt < 7:
+                await asyncio.sleep(min(2.0, 0.1 * (2 ** attempt)) + random.uniform(0, 0.05))
             else:
                 raise error
-        raise RateLimitedError("worker DSM access rate limit retry budget exhausted")
+        raise RateLimitedError("worker DSM access retry budget exhausted")
 
     async def alloc(self, size: int) -> str:
         return (await self._call("alloc", size=size)).object_id

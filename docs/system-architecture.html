@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Distributed Memory Scheduler — System Architecture</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *{box-sizing:border-box}body{margin:0;padding:44px 32px;background:#f5f5f5;color:#2d3142;font-family:Geist,system-ui,sans-serif}.frame{max-width:1280px;margin:auto}.eyebrow{font:500 11px 'Geist Mono',monospace;letter-spacing:.18em;color:#4f5d75;text-transform:uppercase}h1{font:400 40px 'Instrument Serif',serif;margin:8px 0 8px}h2{font:400 30px 'Instrument Serif',serif;margin:42px 0 8px}h3{font:600 19px Geist,system-ui,sans-serif;margin:0 0 12px}p{line-height:1.55;color:#4f5d75;max-width:1000px}.diagram-container{width:100%;overflow-x:auto}svg{width:100%;min-width:1280px;display:block}.links{margin:22px 0 0}a{color:#2e5aa8}.source{font:11px 'Geist Mono',monospace;color:#5a6580;margin-top:22px}.component{border-top:1px solid #bfc0c0;padding:24px 0}.component p{margin:8px 0}.component strong{color:#2d3142}.badge{display:inline-block;margin-left:8px;font:600 10px 'Geist Mono',monospace;letter-spacing:.08em;color:#bf4520}.possible{color:#4f5d75}.timing{border:1px solid #bfc0c0;border-left:4px solid #bf4520;border-radius:6px;padding:16px 20px;margin:24px 0;max-width:1000px}.timing p{margin:0}.fine{font-size:13px}@media print{body{padding:10mm}.diagram-container{overflow-x:visible}svg{min-width:0}}
+  </style>
+</head>
+<body><main class="frame">
+  <div class="eyebrow">Architecture · Current implementation · 30 Nov 2026</div>
+  <h1>Distributed Memory Scheduler, explained</h1>
+  <p>Applications access pooled object storage and registered compute handlers through one authenticated coordinator. Each resource node contributes RAM and, when enabled, bounded worker slots.</p>
+  <div class="diagram-container">
+  <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="system-architecture-title system-architecture-desc">
+    <title id="system-architecture-title">Distributed Memory Scheduler architecture</title>
+    <desc id="system-architecture-desc">An application connects through a TLS gateway to the coordinator runtime, placement services, and compute dispatch. Three resource nodes provide RAM and optional workers. The coordinator is a shared control and mediated data path.</desc>
+    <defs>
+      <marker id="arch-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#4f5d75"/></marker>
+      <marker id="arch-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#bf4520"/></marker>
+      <marker id="arch-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#2e5aa8"/></marker>
+    </defs>
+    <rect width="1280" height="720" fill="#f5f5f5"/>
+    <rect x="292" y="80" width="600" height="540" rx="8" fill="#ececec" stroke="#bfc0c0"/>
+    <text x="316" y="108" font-size="10" font-family="'Geist Mono',monospace" letter-spacing="1.5" fill="#5a6580">COORDINATOR PROCESS · TLS 8443</text>
+    <rect x="948" y="80" width="288" height="540" rx="8" fill="#ececec" stroke="#bfc0c0"/>
+    <text x="972" y="108" font-size="10" font-family="'Geist Mono',monospace" letter-spacing="1.5" fill="#5a6580">RESOURCE NODE PROCESSES</text>
+    <!-- connections first -->
+    <line x1="224" y1="220" x2="324" y2="220" stroke="#2e5aa8" stroke-width="2" marker-end="url(#arch-arrow-link)"/>
+    <line x1="548" y1="220" x2="608" y2="220" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#arch-arrow)"/>
+    <path d="M672 264 V328 Q672 336 664 336 H444 Q436 336 436 344 V396" fill="none" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#arch-arrow)"/>
+    <line x1="768" y1="264" x2="768" y2="396" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#arch-arrow)"/>
+    <line x1="548" y1="436" x2="608" y2="436" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#arch-arrow)"/>
+    <path d="M832 416 H916 V176 Q916 168 924 168 H972" fill="none" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#arch-arrow)"/>
+    <path d="M832 436 H932 V348 Q932 340 940 340 H972" fill="none" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#arch-arrow)"/>
+    <path d="M832 456 H916 V512 Q916 520 924 520 H972" fill="none" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#arch-arrow)"/>
+    <!-- nodes -->
+    <rect x="40" y="176" width="184" height="88" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="52" y="195" font-size="8" font-family="'Geist Mono',monospace" fill="#5a6580">C1 · CLIENT</text>
+    <text x="132" y="222" text-anchor="middle" font-size="15" font-weight="600">Apps + adapters</text>
+    <text x="132" y="242" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#4f5d75">image · matrix · DSM API</text>
+    <rect x="324" y="176" width="224" height="88" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="336" y="195" font-size="8" font-family="'Geist Mono',monospace" fill="#5a6580">C2 · INGRESS</text>
+    <text x="436" y="222" text-anchor="middle" font-size="15" font-weight="600">TLS + auth gateway</text>
+    <text x="436" y="242" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#4f5d75">tokens · trust · SQLite audit</text>
+    <rect x="608" y="176" width="224" height="88" rx="6" fill="rgba(191,69,32,.08)" stroke="#bf4520" stroke-width="1.6"/>
+    <text x="620" y="195" font-size="8" font-family="'Geist Mono',monospace" fill="#bf4520">C3 · DSM CONTROL</text>
+    <text x="720" y="222" text-anchor="middle" font-size="15" font-weight="600">Runtime + object manager</text>
+    <text x="720" y="242" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#4f5d75">alloc · read · write · seal · free</text>
+    <rect x="324" y="396" width="224" height="88" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="336" y="415" font-size="8" font-family="'Geist Mono',monospace" fill="#5a6580">C4 · PLACEMENT</text>
+    <text x="436" y="442" text-anchor="middle" font-size="15" font-weight="600">Scheduler + directory</text>
+    <text x="436" y="462" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#4f5d75">storage placement · locations · cache</text>
+    <rect x="608" y="396" width="224" height="88" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="620" y="415" font-size="8" font-family="'Geist Mono',monospace" fill="#5a6580">C5 · COMPUTE</text>
+    <text x="720" y="442" text-anchor="middle" font-size="15" font-weight="600">Task dispatch + router</text>
+    <text x="720" y="462" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#4f5d75">pin · compute select · grant · route</text>
+    <rect x="972" y="132" width="240" height="88" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="984" y="151" font-size="8" font-family="'Geist Mono',monospace" fill="#5a6580">C6 · NODE 1</text>
+    <text x="1092" y="178" text-anchor="middle" font-size="15" font-weight="600">RAM + worker</text>
+    <text x="1092" y="198" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#4f5d75">sealed local reads · slots</text>
+    <rect x="972" y="304" width="240" height="88" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="984" y="323" font-size="8" font-family="'Geist Mono',monospace" fill="#5a6580">C6 · NODE 2</text>
+    <text x="1092" y="350" text-anchor="middle" font-size="15" font-weight="600">RAM + worker</text>
+    <text x="1092" y="370" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#4f5d75">sealed local reads · slots</text>
+    <rect x="972" y="476" width="240" height="88" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="984" y="495" font-size="8" font-family="'Geist Mono',monospace" fill="#5a6580">C6 · NODE 3</text>
+    <text x="1092" y="522" text-anchor="middle" font-size="15" font-weight="600">RAM + worker</text>
+    <text x="1092" y="542" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#4f5d75">sealed local reads · slots</text>
+    <line x1="32" y1="646" x2="1248" y2="646" stroke="#bfc0c0"/>
+    <text x="40" y="671" font-size="10" font-family="'Geist Mono',monospace" fill="#4f5d75">BLUE  client API over TLS</text>
+    <text x="316" y="671" font-size="10" font-family="'Geist Mono',monospace" fill="#4f5d75">GRAY  coordinator / node routing</text>
+    <text x="676" y="671" font-size="10" font-family="'Geist Mono',monospace" fill="#4f5d75">CORAL  shared DSM control path</text>
+    <text x="40" y="699" font-size="10" font-family="'Geist Mono',monospace" fill="#5a6580">Node connections also carry heartbeats and task results; workers use local RAM when authorized or request remote objects through the coordinator.</text>
+  </svg></div>
+  <p class="links"><a href="system-workflow-bottlenecks.html">See the end-to-end workflow and bottleneck map →</a></p>
+  <div class="timing"><p><strong>Measured time profile:</strong> In one 256 × 256 matrix experiment with three node processes on one Windows host, distributed execution took <strong>7.24 s</strong> median: about <strong>4.77 s preparing and uploading inputs</strong>, <strong>1.66 s task execution</strong>, and <strong>0.81 s collecting output</strong>. These are stage times, not precise times for any one box. Larger workloads or physical LAN machines may rank differently.</p></div>
+
+  <h2>What each component does</h2>
+  <p>The labels C1–C6 match the diagram. C6 appears three times because the three nodes are separate instances of the same software stack.</p>
+
+  <section class="component" id="c1"><h3>C1 · Application and adapters <span class="badge">MEASURED PREPARATION COST</span></h3>
+    <p><strong>Plain English:</strong> This is the program asking for storage or compute. The image and matrix adapters divide input into tiles, upload those tiles, submit registered operations, then rebuild the result.</p>
+    <p><strong>Technology used:</strong> Python adapters; NumPy arrays and <code>.npy</code> memory maps for matrices; OpenCV for images; <code>RemoteDSMAPI</code> and <code>NetworkComputeAPI</code> for authenticated calls. The matrix adapter defaults to one in-flight tile upload group.</p>
+    <p><strong>Time impact:</strong> The measured 4.77 s input-preparation stage spans this adapter, the network API, coordinator, and nodes. It cannot be assigned to C1 alone. Repeated per-tile allocate/write/seal calls and the default serial upload are likely contributors.</p>
+    <p><strong>Alternatives:</strong> Test larger tiles or carefully raise bounded upload concurrency; add a batch/stream upload API if call count dominates. Keep memory-mapped inputs for large arrays; a chunked file format could be evaluated when compressed or irregular data is needed. Each change needs placement, memory, and correctness measurements.</p>
+  </section>
+
+  <section class="component" id="c2"><h3>C2 · TLS and authentication gateway <span class="badge possible">POSSIBLE SHARED-CAPACITY POINT</span></h3>
+    <p><strong>Plain English:</strong> This is the front door. It checks who the client or node is, rejects unauthorized or excessive requests, and passes accepted calls to DSM or compute handling.</p>
+    <p><strong>Technology used:</strong> Python <code>asyncio</code> TCP streams, length-framed Protocol Buffer messages, mutual TLS, tokens, rate limits, trust state, and a process-local SQLite security database in WAL mode.</p>
+    <p><strong>Time impact:</strong> Every remote request crosses this component. A prior two-worker regression hit compute request-rate limits; the code now has a separate compute bucket and throttled status polling. Its current share of normal end-to-end time has not been isolated.</p>
+    <p><strong>Alternatives:</strong> gRPC could replace the custom framing and RPC plumbing while retaining Protocol Buffers; it is a protocol migration, not an assumed speedup. PostgreSQL could replace SQLite if durable security state had to be shared across coordinator instances, but that alone would not make the in-memory DSM directory highly available.</p>
+  </section>
+
+  <section class="component" id="c3"><h3>C3 · DSM runtime and object manager <span class="badge">SHARED DATA PATH</span></h3>
+    <p><strong>Plain English:</strong> This is the owner of each DSM object's life cycle. It checks permissions, chooses a storage node, records where an object lives, and handles allocate, read, write, seal, and free.</p>
+    <p><strong>Technology used:</strong> Python async <code>Runtime</code> and <code>ObjectManager</code> classes with identity-bound DSM handles. It calls the scheduler, directory, cache, and authenticated node client.</p>
+    <p><strong>Time impact:</strong> Uploads and output retrieval repeatedly return through this path. The repository measures the combined preparation and collection stages, but does not separately time object-manager work.</p>
+    <p><strong>Alternatives:</strong> Batch related object operations or stream tile writes to reduce round trips. A durable metadata service would aid recovery across coordinator restart, but it introduces synchronization and failure-handling work; it is not justified by the current timing data alone.</p>
+  </section>
+
+  <section class="component" id="c4"><h3>C4 · Scheduler, directory, and cache <span class="badge possible">POSSIBLE PLACEMENT DELAY</span></h3>
+    <p><strong>Plain English:</strong> The scheduler picks a node with enough resources and acceptable health and trust. The directory remembers which node owns each object. The cache keeps some recently read object bytes in the coordinator process.</p>
+    <p><strong>Technology used:</strong> Python placement policies for RAM, CPU, latency, bandwidth, and balanced scoring; an in-memory <code>dict</code> of object records with per-object locks; an <code>OrderedDict</code> object cache.</p>
+    <p><strong>Time impact:</strong> Bad placement can cause remote reads, while full nodes can block new allocations. The controlled direct-read experiment still had remote matrix input reads, but queue/placement time has not been separately measured.</p>
+    <p><strong>Alternatives:</strong> Compare the existing policies with workload-aware or stronger locality placement under identical tests. Durable or replicated metadata is an option for recovery requirements; it adds consistency costs. Increase cache capacity only after measuring hit rate and memory use.</p>
+  </section>
+
+  <section class="component" id="c5"><h3>C5 · Compute dispatch and node router <span class="badge possible">POSSIBLE QUEUE DELAY</span></h3>
+    <p><strong>Plain English:</strong> After inputs are sealed, this component validates and pins them, selects a capable worker, grants limited object access, routes the task, and returns its status and result IDs.</p>
+    <p><strong>Technology used:</strong> Python <code>asyncio</code> task handling, the node registry/router, bounded <code>Semaphore</code> submission, dependency-aware waves, and client status polling with a minimum interval.</p>
+    <p><strong>Time impact:</strong> Worker slots and task dependencies can create waiting time. The 1.66 s measured task-execution stage includes more than dispatch, so it is not a dispatch-only benchmark. Polling also adds coordinator requests.</p>
+    <p><strong>Alternatives:</strong> Push completion over the existing connection, or use a streaming RPC, instead of repeated status polling. A durable task queue could help worker-loss recovery, but would be a larger architecture change with its own latency and operations cost.</p>
+  </section>
+
+  <section class="component" id="c6"><h3>C6 · Resource nodes 1, 2, and 3 <span class="badge">MEASURED TRAFFIC DIFFERENCE</span></h3>
+    <p><strong>Plain English:</strong> Each node stores its own piece of the pooled RAM. If compute is enabled, it also runs registered image and matrix handlers. A worker reads a sealed input directly when that object is on its own node; otherwise the read goes through the coordinator.</p>
+    <p><strong>Technology used:</strong> Python <code>MemoryNode</code> with <code>bytearray</code> storage, quotas, SHA-256 integrity checks and secure deletion; <code>NodeService</code> over authenticated TLS; a bounded <code>ThreadPoolExecutor</code> for NumPy/OpenCV handlers; configurable worker slots, working-memory limit, and immutable-tile cache. The three boxes are separate processes with separate identities and capacities.</p>
+    <p><strong>Time impact:</strong> Locality is significant for traffic: direct reads reduced coordinator/node framed bytes by 86.2% across four small controlled workloads. Their end-to-end time difference was not reliable. Worker CPU, memory pressure, and slot saturation remain deployment-specific bottleneck candidates.</p>
+    <p><strong>Alternatives:</strong> A process pool could be tested for pure-Python CPU-bound handlers, though passing tile data between processes may offset its benefit. Shared-memory or lower-copy storage could reduce local copies, but requires stricter ownership and cleanup rules. Disk-backed storage would increase capacity while changing the RAM-first design and latency profile.</p>
+  </section>
+
+  <h2>Reading the bottleneck evidence</h2>
+  <p><strong>Observed:</strong> Input preparation and upload were the largest measured stage in the 256² one-host run; output collection was smaller but material. Direct local reads cut framed coordinator/node traffic in the controlled small cases. <strong>Not yet established:</strong> which individual coordinator function consumes the most time, whether worker slots queue on a physical LAN, or whether any proposed alternative improves end-to-end time. The diagram identifies where to measure next; it does not claim a physical multi-computer speedup.</p>
+  <p class="fine">The alternatives above are design options, not implemented features. They reflect the official gRPC Python, Python executor, NumPy large-array I/O, and PostgreSQL high-availability documentation.</p>
+  <p class="source">Repository evidence: application/image_processing/image_adapter.py · application/matrix_multiplication/matrix_adapter.py · network/tcp/coordinator.py · network/serialization/framing.py · dsm/runtime/runtime.py · dsm/directory/directory.py · dsm/cache/__init__.py · scheduler/factory.py · compute/remote.py · compute/worker.py · memory_node/node.py · security/persistence/database.py · docs/FINAL_EXPERIMENTAL_RESULTS.md</p>
+</main></body></html>

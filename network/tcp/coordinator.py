@@ -19,13 +19,15 @@ from network.security.replay import ReplayGuard
 from network.tcp.errors import error_to_code
 from security.authentication.enrollment import EnrollmentDenied, EnrollmentGuard
 from security.authentication.registration import Role
+from security.config import RateLimitPolicy
 from compute.task import ComputeResult, ComputeTask, TaskStatus
 
 
 class CoordinatorServer:
     def __init__(self, host, port, auth_service, runtime, registry=None, trust=None, audit=None,
                  enrollment: EnrollmentGuard | None = None,
-                 generation: CoordinatorGeneration | None = None):
+                 generation: CoordinatorGeneration | None = None,
+                 rate_limit_policy: RateLimitPolicy | None = None):
         if enrollment is None:
             raise ValueError("EnrollmentGuard is required")
         self.host, self.port = host, port
@@ -45,13 +47,19 @@ class CoordinatorServer:
                 raise ValueError("runtime must support coordinator generation activation")
             activate(self.generation.value)
         
-        # Main post-auth rate limiter
-        self.rate_limit = RateLimiter()
-        # Compute RPCs fan out across tasks and are already constrained by
-        # task ownership, active-task quotas, worker slots, and object grants.
-        self.compute_rate_limit = RateLimiter(capacity=64, refill_per_second=32.0)
-        # Pre-auth IP rate limiter for Register/Refresh
-        self.pre_auth_limit = RateLimiter(capacity=20, refill_per_second=5.0)
+        limits = rate_limit_policy or RateLimitPolicy()
+        self.rate_limit = RateLimiter(
+            limits.connection_level.bucket_capacity,
+            limits.connection_level.refill_per_second,
+        )
+        self.compute_rate_limit = RateLimiter(
+            limits.compute_level.bucket_capacity,
+            limits.compute_level.refill_per_second,
+        )
+        self.pre_auth_limit = RateLimiter(
+            limits.pre_auth_level.bucket_capacity,
+            limits.pre_auth_level.refill_per_second,
+        )
         
         self.replay = ReplayGuard()
         self._server = None
@@ -310,7 +318,7 @@ class CoordinatorServer:
             entry = {"task": task, "owner": env.identity, "status": TaskStatus.QUEUED,
                      "result": None, "node_id": "", "future": None,
                      "pin_operation_count": 0, "release_operation_count": 0,
-                     "direct_local_reads": bool(request.direct_local_reads)}
+                     "direct_local_reads": bool(request.direct_local_reads), "owner_connection": conn}
             self._compute_tasks[task.task_id] = entry
             entry["future"] = asyncio.create_task(self._run_compute(task.task_id))
             await self._send_compute_response(conn, request.request_id, task.task_id, TaskStatus.QUEUED)
@@ -342,27 +350,46 @@ class CoordinatorServer:
                     local[record.node_id] = local.get(record.node_id, 0) + record.size
             capable = []
             candidates = []
+            rejections = {}
             deadline = time.monotonic() + 300.0
             discovery_deadline = time.monotonic() + 5.0
             while not candidates:
                 capable.clear()
+                rejections.clear()
                 for candidate_id in self.registry.list_ids():
                     node_entry = self.registry.get(candidate_id)
-                    if (node_entry is None or node_entry.last_stats is None
-                            or time.time() - node_entry.last_seen > 15.0):
+                    reasons = []
+                    stats = node_entry.last_stats if node_entry is not None else None
+                    age = time.time() - node_entry.last_seen if node_entry is not None else None
+                    if node_entry is None:
+                        reasons.append("not registered")
+                    elif stats is None:
+                        reasons.append("no heartbeat received")
+                    elif age > 15.0:
+                        reasons.append(f"heartbeat stale ({age:.1f}s old)")
+                    if reasons:
+                        rejections[candidate_id] = reasons
                         continue
-                    stats = node_entry.last_stats
                     if task.operation not in stats.compute_operations:
-                        continue
+                        reasons.append(f"operation {task.operation!r} unsupported")
                     if stats.compute_memory_bytes and task.estimated_memory_bytes > stats.compute_memory_bytes:
-                        continue
-                    # available_memory is the node's DSM storage pool, while
-                    # compute_memory_bytes is the worker's declared RAM budget.
-                    # Compare task working memory only to the latter.
-                    if self.trust is not None and self.trust.get_trust_state(candidate_id) is not TrustState.TRUSTED:
+                        reasons.append(
+                            f"working memory {task.estimated_memory_bytes} exceeds "
+                            f"worker limit {stats.compute_memory_bytes}"
+                        )
+                    trust_state = self.trust.get_trust_state(candidate_id) if self.trust else TrustState.TRUSTED
+                    if trust_state is not TrustState.TRUSTED:
+                        reasons.append(f"trust state is {trust_state.value}")
+                    if reasons:
+                        rejections[candidate_id] = reasons
                         continue
                     capable.append(candidate_id)
-                    if int(stats.compute_slots) > self._compute_active.get(candidate_id, 0):
+                    active = self._compute_active.get(candidate_id, 0)
+                    if int(stats.compute_slots) <= active:
+                        rejections[candidate_id] = [
+                            f"compute slots busy ({active}/{int(stats.compute_slots)} active)"
+                        ]
+                    else:
                         candidates.append(candidate_id)
                 if candidates:
                     break
@@ -383,6 +410,7 @@ class CoordinatorServer:
                         "compute_memory": int(stats.compute_memory_bytes) if stats else 0,
                         "available_memory": int(stats.available_memory) if stats else 0,
                         "trust": self.trust.get_trust_state(candidate_id).value if self.trust else "unknown",
+                        "rejected_because": rejections.get(candidate_id, []),
                     })
                 raise RuntimeError(
                     f"no trusted available worker supports {task.operation!r}; "
@@ -456,6 +484,14 @@ class CoordinatorServer:
                 metrics["pin_operation_count"] = float(entry["pin_operation_count"])
                 metrics["release_operation_count"] = float(entry["release_operation_count"])
                 entry["result"] = replace(entry["result"], metrics=metrics)
+                if entry["status"] in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED):
+                    try:
+                        await self._send_compute_response(
+                            entry["owner_connection"], f"compute-complete-{task_id}", task_id,
+                            entry["status"], entry["result"], entry["node_id"],
+                        )
+                    except (ConnectionError, OSError):
+                        pass
 
     async def _compute_object_access(self, env, conn):
         request = env.compute_object_access
@@ -537,6 +573,13 @@ class CoordinatorServer:
         cancelled = entry["status"] is TaskStatus.QUEUED and entry["future"].cancel()
         if cancelled:
             entry["status"] = TaskStatus.CANCELLED
+            try:
+                await self._send_compute_response(
+                    entry["owner_connection"], f"compute-complete-{request.task_id}",
+                    request.task_id, TaskStatus.CANCELLED, entry["result"], entry["node_id"],
+                )
+            except (ConnectionError, OSError):
+                pass
         await self._send_compute_response(conn, request.request_id, request.task_id,
                                           entry["status"], entry["result"], entry["node_id"])
 

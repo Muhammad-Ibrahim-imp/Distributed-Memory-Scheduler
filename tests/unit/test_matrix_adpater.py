@@ -1,3 +1,7 @@
+import asyncio
+import sys
+import types
+
 import numpy as np
 import pytest
 
@@ -49,6 +53,52 @@ class ReadTrackingDSM(MockDSMAPI):
     async def read(self, object_id):
         self.reads.append(object_id)
         return await super().read(object_id)
+
+
+class SlowWriteDSM(MockDSMAPI):
+    def __init__(self):
+        super().__init__()
+        self.active_writes = self.max_active_writes = 0
+
+    async def write(self, object_id, data):
+        self.active_writes += 1
+        self.max_active_writes = max(self.max_active_writes, self.active_writes)
+        try:
+            await asyncio.sleep(0.002)
+            await super().write(object_id, data)
+        finally:
+            self.active_writes -= 1
+
+
+async def test_upload_pipeline_is_continuously_bounded():
+    dsm = SlowWriteDSM()
+    adapter = MatrixMultiplicationAdapter(dsm, block_size=2, io_concurrency=3)
+    workload = await adapter.prepare((np.ones((10, 10)), np.ones((10, 10))))
+    assert 1 < dsm.max_active_writes <= 3
+    await adapter.cleanup(workload)
+
+
+async def test_zarr_inputs_are_read_by_tiles_and_multiply(tmp_path, monkeypatch):
+    class Array:
+        def __init__(self, value):
+            self.value = value
+            self.shape, self.dtype = value.shape, value.dtype
+            self.slices = []
+
+        def __getitem__(self, key):
+            self.slices.append(key)
+            return self.value[key]
+
+    a, b = Array(rand(7, 5, seed=51)), Array(rand(5, 9, seed=52))
+    monkeypatch.setitem(sys.modules, "zarr", types.SimpleNamespace(
+        open=lambda path, mode: {"a": a, "b": b}[str(path)]
+    ))
+    adapter = MatrixMultiplicationAdapter(MockDSMAPI(), block_size=3, io_concurrency=2)
+    inputs = await adapter.prepare_from_zarr("a", "b")
+    outputs = await adapter.execute(inputs)
+    np.testing.assert_allclose(await adapter.collect_result(outputs), a.value @ b.value)
+    assert len(a.slices) == 6 and len(b.slices) == 6
+    await adapter.cleanup(inputs, outputs)
 
 
 @pytest.mark.parametrize(

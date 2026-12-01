@@ -25,6 +25,7 @@ the new data, while a read concurrent with a write may see either value.
 """
 
 import asyncio
+import time
 from dataclasses import dataclass, replace
 from typing import Awaitable, Protocol, TypeVar
 from uuid import UUID, uuid4
@@ -230,8 +231,10 @@ class ObjectManager:
         last_error: (
             OutOfCapacityError | QuotaExceededError | DSMTimeoutError | None
         ) = None
+        allocation_attempts = 0
+        heartbeat_deadline = time.monotonic() + 15.0
 
-        for _ in range(self.config.MAX_ALLOC_ATTEMPTS):
+        while allocation_attempts < self.config.MAX_ALLOC_ATTEMPTS:
             try:
                 decision = self.scheduler.select_node_from_state(
                     object_id=object_id,
@@ -241,10 +244,16 @@ class ObjectManager:
             except RuntimeError as exc:
                 if last_error is not None:
                     raise last_error
+                if (("No nodes available for placement" in str(exc)
+                     or "candidate_rejections=" in str(exc))
+                        and time.monotonic() < heartbeat_deadline):
+                    await asyncio.sleep(0.05)
+                    continue
                 raise OutOfCapacityError(str(exc)) from exc
             except ValueError as exc:
                 raise InvalidRequestError(str(exc)) from exc
 
+            allocation_attempts += 1
             try:
                 await self._call_node(
                     self.node_client.alloc(

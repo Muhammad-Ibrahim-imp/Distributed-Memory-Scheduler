@@ -22,7 +22,8 @@ class PermanentAuthenticationError(ConnectionError):
 class NodeService:
     def __init__(self, host, port, label, enrollment_secret, memory_node,
                  heartbeat_interval: float = 5.0, client_cert=None, client_key=None,
-                 event_queue=None, server_hostname: str = "coordinator", compute_worker=None):
+                 event_queue=None, server_hostname: str = "coordinator", compute_worker=None,
+                 token_ttl_seconds: int = 300):
         self.host, self.port = host, port
         self.label, self.enrollment_secret = label, enrollment_secret
         self.client_cert, self.client_key = client_cert, client_key
@@ -41,6 +42,9 @@ class NodeService:
                 ctx.get("local_input_versions"),
             )
         self.heartbeat_interval = heartbeat_interval
+        if token_ttl_seconds <= 0:
+            raise ValueError("token_ttl_seconds must be positive")
+        self.token_ttl_seconds = token_ttl_seconds
         self.identity: str | None = None
         self.credential: str | None = None
         self.coordinator_generation = ""
@@ -74,11 +78,12 @@ class NodeService:
                 await self._refresh(conn)
             else:
                 await self._register(conn)
-            await self._refresh(conn)
+                await self._refresh(conn)
         except BaseException:
             await conn.close()
             raise
         hb = asyncio.create_task(self._heartbeat_loop())
+        refresh = asyncio.create_task(self._token_refresh_loop(conn))
         ev = asyncio.create_task(self._event_sender_loop()) if self.event_queue is not None else None
         stopped = asyncio.create_task(self._stop.wait())
         try:
@@ -88,11 +93,20 @@ class NodeService:
             with suppress(asyncio.CancelledError):
                 await stopped
             hb.cancel()
+            refresh.cancel()
             if ev is not None:
                 ev.cancel()
+            await asyncio.gather(hb, refresh, *(tuple([ev]) if ev is not None else ()),
+                                 return_exceptions=True)
             await conn.close()
 
-    async def _refresh(self, conn: Connection):
+    async def _refresh(self, conn: Connection, expected_token: str | None = None):
+        async with self._refresh_lock:
+            if expected_token is not None and self.token != expected_token:
+                return
+            await self._refresh_unlocked(conn)
+
+    async def _refresh_unlocked(self, conn: Connection):
         env = dsm_pb2.Envelope()
         env.protocol_version = 1
         env.timestamp = time.time()
@@ -122,6 +136,21 @@ class NodeService:
         print(f"[auth] node refresh complete request={env.refresh.request_id} "
               f"identity={self.identity} generation={self.coordinator_generation}")
         print(f"[node] reauthenticated as {self.identity}")
+
+    async def _token_refresh_loop(self, conn: Connection):
+        # Refresh before Fernet's configured TTL, leaving time for network delay.
+        interval = max(0.1, self.token_ttl_seconds * 0.75)
+        while not self._stop.is_set() and conn is self.connection:
+            try:
+                await asyncio.wait_for(self._stop.wait(), timeout=interval)
+                return
+            except asyncio.TimeoutError:
+                try:
+                    await self._refresh(conn)
+                except Exception as exc:
+                    print(f"[node] proactive token refresh failed: {exc}")
+                    await conn.close()
+                    return
 
     async def _register(self, conn: Connection):
         env = dsm_pb2.Envelope()
@@ -258,7 +287,7 @@ class NodeService:
                 report = await self.memory_node.get_node_report()
                 env = dsm_pb2.Envelope()
                 env.identity = self.identity or ""
-                env.token = getattr(self, "token", "")
+                env.token = self.token or ""
                 env.nonce = f"hb-{time.time_ns()}"
                 env.timestamp = time.time()
                 env.coordinator_generation = self.coordinator_generation

@@ -1,0 +1,3 @@
+dimension,tile,mode,dtype,seed,minimum_storage_bytes,estimated_working_set_bytes,preflight,median_s,variability_s,peak_rss_bytes,scheduler,requested_input_access,max_pending,poll_interval_s,io_concurrency,verification
+512,256,native,float32,817,3145728,5242880,,0.02254550001816824,0.006049600022379309,43241472,locality,direct,4,0.05,1,sampled output cells
+1024,256,native,float32,817,12582912,29360128,,0.07128249999368563,0.005961000017123297,54743040,locality,direct,4,0.05,1,sampled output cells

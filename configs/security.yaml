@@ -1,7 +1,7 @@
 # Policy values from SECURITY_POLICY.md. Change a value here and restart the
 # coordinator; no code changes. Secrets do NOT go in this file.
 token:
-  ttl_seconds: 300
+  ttl_seconds: 3600
 
 replay_protection:            # M5 defines, B1 enforces
   window_seconds: 60
@@ -9,6 +9,12 @@ replay_protection:            # M5 defines, B1 enforces
 
 rate_limit:
   connection_level:           # B1
+    bucket_capacity: 20
+    refill_per_second: 5
+  compute_level:
+    bucket_capacity: 128
+    refill_per_second: 64
+  pre_auth_level:
     bucket_capacity: 20
     refill_per_second: 5
   node_level:                 # A1; fraction of each node's OWN capacity

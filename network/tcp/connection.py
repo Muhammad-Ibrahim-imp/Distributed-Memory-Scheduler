@@ -1,4 +1,5 @@
 import asyncio
+import socket
 from collections import defaultdict
 from time import perf_counter
 from typing import Awaitable, Callable
@@ -18,6 +19,12 @@ def request_id_of(env: dsm_pb2.Envelope) -> str | None:
 class Connection:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.reader, self.writer = reader, writer
+        sock = writer.get_extra_info("socket")
+        if sock is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
         self._pending: dict[str, asyncio.Future] = {}
         self._handler: Callable[[dsm_pb2.Envelope], Awaitable[None]] | None = None
         self._reader_task: asyncio.Task | None = None

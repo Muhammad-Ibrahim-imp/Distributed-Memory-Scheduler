@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Distributed Memory Scheduler — Workflow and Bottlenecks</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *{box-sizing:border-box}body{margin:0;padding:44px 32px;background:#f5f5f5;color:#2d3142;font-family:Geist,system-ui,sans-serif}.frame{max-width:1280px;margin:auto}.eyebrow{font:500 11px 'Geist Mono',monospace;letter-spacing:.18em;color:#4f5d75;text-transform:uppercase}h1{font:400 40px 'Instrument Serif',serif;margin:8px 0}h2{font:400 28px 'Instrument Serif',serif;margin:36px 0 8px}p{line-height:1.55;color:#4f5d75;max-width:1000px}.diagram-container{width:100%;overflow-x:auto}svg{width:100%;min-width:1280px;display:block}.links{margin:18px 0 0}.links a,a{color:#2e5aa8}table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.45;background:#f5f5f5}th,td{text-align:left;vertical-align:top;padding:14px 16px;border-bottom:1px solid #bfc0c0}th{font:600 11px 'Geist Mono',monospace;letter-spacing:.08em;color:#5a6580;text-transform:uppercase}td:first-child{font-weight:600;white-space:nowrap}code{font:12px 'Geist Mono',monospace}.tag{font:600 10px 'Geist Mono',monospace;letter-spacing:.05em}.measured{color:#bf4520}.structural{color:#4f5d75}.source{font:11px 'Geist Mono',monospace;color:#5a6580;margin:24px 0}@media print{body{padding:10mm}.diagram-container{overflow-x:visible}svg{min-width:0}table{font-size:10px}}
+  </style>
+</head>
+<body><main class="frame">
+  <div class="eyebrow">Workflow · Bottleneck map · 30 Nov 2026</div>
+  <h1>From application input to distributed result</h1>
+  <p>The main rail follows the implemented remote compute path. For storage-only calls, the DSM API performs allocation, read, write, and free through the coordinator and memory node; the compute stages do not apply.</p>
+  <div class="diagram-container">
+  <svg viewBox="0 0 1280 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="system-workflow-bottlenecks-title system-workflow-bottlenecks-desc">
+    <title id="system-workflow-bottlenecks-title">Distributed compute workflow and bottlenecks</title>
+    <desc id="system-workflow-bottlenecks-desc">Six ordered steps prepare and upload input objects, validate and pin them, schedule tasks, read and execute on workers, and collect and clean up outputs. Markers B1 through B5 identify measured or structural bottleneck candidates.</desc>
+    <defs>
+      <marker id="flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#4f5d75"/></marker>
+      <marker id="flow-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#bf4520"/></marker>
+      <marker id="flow-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#2e5aa8"/></marker>
+    </defs>
+    <rect width="1280" height="520" fill="#f5f5f5"/>
+    <text x="40" y="72" font-size="11" font-family="'Geist Mono',monospace" letter-spacing="1.3" fill="#5a6580">CLIENT / ADAPTER</text>
+    <text x="448" y="72" font-size="11" font-family="'Geist Mono',monospace" letter-spacing="1.3" fill="#5a6580">COORDINATOR</text>
+    <text x="856" y="72" font-size="11" font-family="'Geist Mono',monospace" letter-spacing="1.3" fill="#5a6580">RESOURCE NODE + RETURN</text>
+    <line x1="40" y1="86" x2="420" y2="86" stroke="#bfc0c0"/>
+    <line x1="448" y1="86" x2="828" y2="86" stroke="#bfc0c0"/>
+    <line x1="856" y1="86" x2="1240" y2="86" stroke="#bfc0c0"/>
+    <!-- stage connectors -->
+    <line x1="216" y1="204" x2="244" y2="204" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#flow-arrow)"/>
+    <line x1="420" y1="204" x2="448" y2="204" stroke="#2e5aa8" stroke-width="1.6" marker-end="url(#flow-arrow-link)"/>
+    <line x1="624" y1="204" x2="652" y2="204" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#flow-arrow)"/>
+    <line x1="828" y1="204" x2="856" y2="204" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#flow-arrow)"/>
+    <line x1="1032" y1="204" x2="1060" y2="204" stroke="#4f5d75" stroke-width="1.6" marker-end="url(#flow-arrow)"/>
+    <!-- stages -->
+    <rect x="40" y="144" width="176" height="120" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="52" y="164" font-size="9" font-family="'Geist Mono',monospace" fill="#5a6580">01 · PREPARE</text>
+    <text x="128" y="193" text-anchor="middle" font-size="15" font-weight="600">Tile input</text>
+    <text x="128" y="214" text-anchor="middle" font-size="10" font-family="'Geist Mono',monospace" fill="#4f5d75">image / matrix adapter</text>
+    <text x="128" y="240" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#5a6580">file or array → tiles</text>
+    <rect x="244" y="144" width="176" height="120" rx="6" fill="rgba(191,69,32,.08)" stroke="#bf4520" stroke-width="1.6"/>
+    <text x="256" y="164" font-size="9" font-family="'Geist Mono',monospace" fill="#bf4520">02 · DSM UPLOAD</text>
+    <text x="332" y="193" text-anchor="middle" font-size="15" font-weight="600">Upload + seal</text>
+    <text x="332" y="214" text-anchor="middle" font-size="10" font-family="'Geist Mono',monospace" fill="#4f5d75">allocate · write RPCs</text>
+    <text x="332" y="240" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#bf4520">B1 · serial by default</text>
+    <rect x="448" y="144" width="176" height="120" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="460" y="164" font-size="9" font-family="'Geist Mono',monospace" fill="#5a6580">03 · ADMIT</text>
+    <text x="536" y="193" text-anchor="middle" font-size="15" font-weight="600">Validate · pin</text>
+    <text x="536" y="214" text-anchor="middle" font-size="10" font-family="'Geist Mono',monospace" fill="#4f5d75">owner · limits · seal</text>
+    <text x="536" y="240" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#5a6580">B2 · shared gateway</text>
+    <rect x="652" y="144" width="176" height="120" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="664" y="164" font-size="9" font-family="'Geist Mono',monospace" fill="#5a6580">04 · DISPATCH</text>
+    <text x="740" y="193" text-anchor="middle" font-size="15" font-weight="600">Choose worker</text>
+    <text x="740" y="214" text-anchor="middle" font-size="10" font-family="'Geist Mono',monospace" fill="#4f5d75">locality · trust · slots</text>
+    <text x="740" y="240" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#5a6580">B3 · finite capacity</text>
+    <rect x="856" y="144" width="176" height="120" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="868" y="164" font-size="9" font-family="'Geist Mono',monospace" fill="#5a6580">05 · EXECUTE</text>
+    <text x="944" y="193" text-anchor="middle" font-size="15" font-weight="600">Read · compute</text>
+    <text x="944" y="214" text-anchor="middle" font-size="10" font-family="'Geist Mono',monospace" fill="#4f5d75">local RAM / remote DSM</text>
+    <text x="944" y="240" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#5a6580">B4 · locality &amp; memory</text>
+    <rect x="1060" y="144" width="176" height="120" rx="6" fill="#f5f5f5" stroke="#2d3142"/>
+    <text x="1072" y="164" font-size="9" font-family="'Geist Mono',monospace" fill="#5a6580">06 · COMPLETE</text>
+    <text x="1148" y="193" text-anchor="middle" font-size="15" font-weight="600">Collect · clean up</text>
+    <text x="1148" y="214" text-anchor="middle" font-size="10" font-family="'Geist Mono',monospace" fill="#4f5d75">output IDs → result</text>
+    <text x="1148" y="240" text-anchor="middle" font-size="9" font-family="'Geist Mono',monospace" fill="#5a6580">B5 · per-object RPCs</text>
+    <!-- read-route explanation -->
+    <line x1="40" y1="304" x2="1240" y2="304" stroke="#bfc0c0"/>
+    <text x="40" y="332" font-size="10" font-family="'Geist Mono',monospace" letter-spacing="1" fill="#5a6580">INPUT READ ROUTES</text>
+    <text x="40" y="361" font-size="14" font-weight="600">Authorized local</text>
+    <text x="40" y="382" font-size="11" font-family="'Geist Mono',monospace" fill="#4f5d75">sealed input → same node RAM → worker</text>
+    <text x="664" y="361" font-size="14" font-weight="600">Non-local / mediated</text>
+    <text x="664" y="382" font-size="11" font-family="'Geist Mono',monospace" fill="#4f5d75">worker → coordinator authorization → storage node → worker</text>
+    <line x1="40" y1="432" x2="1240" y2="432" stroke="#bfc0c0"/>
+    <text x="40" y="458" font-size="10" font-family="'Geist Mono',monospace" fill="#bf4520">CORAL  measured preparation hotspot</text>
+    <text x="416" y="458" font-size="10" font-family="'Geist Mono',monospace" fill="#4f5d75">B1–B5  investigation points; see evidence table below</text>
+    <text x="40" y="491" font-size="10" font-family="'Geist Mono',monospace" fill="#5a6580">Result polling, output writes, unpinning and cleanup remain coordinator-mediated; direct read removes only eligible input retrieval traffic.</text>
+  </svg></div>
+  <p class="links"><a href="system-architecture.html">← See the component architecture</a></p>
+  <h2>Where bottlenecks can occur</h2>
+  <p>“Measured” refers to the repository’s local, three-resource-process experiments on one physical host. “Structural” means the code creates a capacity or traffic concentration; its real-world severity needs measurement on the target deployment.</p>
+  <table>
+    <thead><tr><th>Point</th><th>Mechanism</th><th>Evidence and consequence</th><th>Useful signal</th></tr></thead>
+    <tbody>
+      <tr><td>B1 · Upload</td><td>Each tile uses allocate, write, and seal calls. Matrix upload concurrency defaults to 1.</td><td><span class="tag measured">MEASURED</span> In the 256² local three-node comparison, distributed input preparation took about 4.77 s of 7.24 s end to end.</td><td>Preparation wall time; RPC count and bytes; tile size.</td></tr>
+      <tr><td>B2 · Coordinator</td><td>All client DSM and compute requests authenticate and enter one coordinator; non-local worker reads and output operations return through it.</td><td><span class="tag structural">STRUCTURAL</span> The central request path can face CPU, request-rate, or connection pressure. A prior two-worker regression hit compute rate limits before the dedicated bucket and slower polling fixed it.</td><td>Coordinator CPU; requests/s; rate-limit events; poll counts.</td></tr>
+      <tr><td>B3 · Dispatch</td><td>Eligible nodes must have trust, memory, capability, and free worker slots. Submission is bounded in dependency-aware waves.</td><td><span class="tag structural">STRUCTURAL</span> Node imbalance or full slots can defer work even when other nodes have spare RAM.</td><td>Queue wait; active slots per node; placement and locality ratio.</td></tr>
+      <tr><td>B4 · Read and execute</td><td>Local sealed reads stay in the node process; remote reads traverse the coordinator. Workers have configured slot and working-memory limits.</td><td><span class="tag measured">MEASURED TRAFFIC</span> Direct reads cut coordinator/node framed bytes by 86.2% across four small controlled rows. End-to-end times did not show a reliable improvement; the direct matrix row still had remote reads.</td><td>Local/remote bytes; cache hit rate; worker time; memory headroom.</td></tr>
+      <tr><td>B5 · Collect and cleanup</td><td>Results, output retrieval, unpinning, and frees involve authenticated object operations; abrupt worker-loss recovery is incomplete.</td><td><span class="tag measured">MEASURED</span> In the 256² comparison, output collection was about 0.81 s. Recovery after worker loss and abandoned-output reclamation are documented gaps.</td><td>Collection and cleanup wall time; orphaned objects; pinned bytes.</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Scope of results:</strong> The controlled traffic and timing evidence uses three node processes on one Windows host. It does not establish physical LAN speedup, multi-computer RAM scaling, or the bottleneck ranking for larger workloads.</p>
+  <p class="source">Sources: application/matrix_multiplication/matrix_adapter.py · compute/remote.py · compute/transport.py · network/tcp/coordinator.py · docs/FINAL_EXPERIMENTAL_RESULTS.md · docs/DISTRIBUTED_COMPUTE_STATUS.md · FINAL_PROJECT_DEMO.md</p>
+</main></body></html>

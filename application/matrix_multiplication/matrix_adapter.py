@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import shutil
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
@@ -33,7 +34,7 @@ from compute import ComputeAPIClient, ComputeTask, TaskStatus
 
 class MatrixMultiplicationAdapter(ApplicationAdapter):
     def __init__(self, dsm_api: DSMAPI, block_size: int = 512, compute_api: ComputeAPIClient | None = None,
-                 io_concurrency: int = 1):
+                 io_concurrency: int = 8, task_concurrency: int = 8):
         super().__init__(dsm_api)
         if not isinstance(block_size, int) or block_size <= 0:
             raise ValueError("block_size must be a positive int")
@@ -42,6 +43,9 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         if not isinstance(io_concurrency, int) or io_concurrency <= 0:
             raise ValueError("io_concurrency must be a positive int")
         self.io_concurrency = io_concurrency
+        if not isinstance(task_concurrency, int) or task_concurrency <= 0:
+            raise ValueError("task_concurrency must be a positive int")
+        self.task_concurrency = task_concurrency
         self.timings: dict[str, float] = {"chunking": 0.0, "processing": 0.0, "aggregation": 0.0}
 
     # -- helpers --------------------------------------------------------------
@@ -79,11 +83,16 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         rows, cols = matrix.shape
         chunking = 0.0
         tiles = [(i, j) for i in range(math.ceil(rows / bs)) for j in range(math.ceil(cols / bs))]
-        # Allocate serially to preserve placement order, then overlap a bounded
-        # window of writes and seals.
-        for start in range(0, len(tiles), self.io_concurrency):
-            batch = []
-            for i, j in tiles[start:start + self.io_concurrency]:
+        # Keep allocation order stable while continuously replenishing a bounded
+        # set of writes; batch barriers otherwise leave the pipeline idle.
+        active = set()
+        async def write_tile(oid, payload):
+            await self.dsm.write(oid, payload)
+            if self.compute_api is not None:
+                await self.dsm.seal(oid)
+
+        try:
+            for i, j in tiles:
                 t0 = perf_counter()
                 r0, c0 = i * bs, j * bs
                 block = np.ascontiguousarray(matrix[r0:r0 + bs, c0:c0 + bs], dtype=dtype)
@@ -95,12 +104,17 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
                         "matrix_shape": (rows, cols)}
                 workload.object_ids.append(oid)
                 workload.layout[oid] = meta
-                batch.append((oid, payload))
-            async def write_tile(oid, payload):
-                await self.dsm.write(oid, payload)
-                if self.compute_api is not None:
-                    await self.dsm.seal(oid)
-            await asyncio.gather(*(write_tile(oid, payload) for oid, payload in batch))
+                active.add(asyncio.create_task(write_tile(oid, payload)))
+                if len(active) >= self.io_concurrency:
+                    done, active = await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
+                    await asyncio.gather(*done)
+            if active:
+                await asyncio.gather(*active)
+        except BaseException:
+            for task in active:
+                task.cancel()
+            await asyncio.gather(*active, return_exceptions=True)
+            raise
         return chunking
 
     @staticmethod
@@ -152,6 +166,34 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
             raise
         finally:
             del a, b
+        self.timings["chunking"] = perf_counter() - started
+        return workload
+
+    async def prepare_from_zarr(
+        self, a_path: str | os.PathLike, b_path: str | os.PathLike
+    ) -> PreparedWorkload:
+        """Upload bounded tiles from two on-disk Zarr arrays."""
+        try:
+            import zarr
+            a, b = zarr.open(a_path, mode="r"), zarr.open(b_path, mode="r")
+        except (ImportError, OSError, ValueError) as exc:
+            raise InvalidRequestError(f"cannot open Zarr matrix inputs: {exc}") from exc
+        if (len(a.shape) != 2 or len(b.shape) != 2 or 0 in a.shape or 0 in b.shape
+                or a.shape[1] != b.shape[0]
+                or not np.issubdtype(a.dtype, np.number)
+                or not np.issubdtype(b.dtype, np.number)):
+            raise InvalidRequestError(f"invalid Zarr matrix shapes/dtypes: {a.shape}/{a.dtype}, {b.shape}/{b.dtype}")
+        dtype = np.result_type(a.dtype, b.dtype)
+        if not np.issubdtype(dtype, np.floating):
+            dtype = np.dtype(np.float64)
+        workload = PreparedWorkload(object_ids=[])
+        started = perf_counter()
+        try:
+            await self._store_blocks(a, "A", workload, dtype)
+            await self._store_blocks(b, "B", workload, dtype)
+        except Exception:
+            await self.cleanup(workload)
+            raise
         self.timings["chunking"] = perf_counter() - started
         return workload
 
@@ -220,69 +262,60 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         processed = PreparedWorkload(object_ids=[])
         temporary_ids: set[str] = set()
         started = perf_counter()
+        partials: dict[tuple[int, int], list[str]] = {(i, j): [] for i in range(a_rows) for j in range(b_cols)}
+        tile_shapes = {}
         try:
-            # Each multiply reads only one A/B pair; pairwise reductions keep
-            # the live working set bounded as the inner dimension grows.
-            multiply_tasks = []
-            task_tile: dict[str, tuple[int, int]] = {}
-            for i in range(a_rows):
-                for j in range(b_cols):
-                    for l in range(inner):
-                        aid, bid = a_ids[(i, l)], b_ids[(l, j)]
-                        am, bm = workload.layout[aid], workload.layout[bid]
-                        task_id = str(uuid4())
-                        task_tile[task_id] = (i, j)
-                        multiply_tasks.append(ComputeTask(
-                            task_id, f"matrix-{task_id}", "matrix.multiply_block", (aid, bid),
-                            {"a_shape": list(am["shape"]), "b_shape": list(bm["shape"]),
-                             "dtype": am["dtype"]},
-                            estimated_memory_bytes=3 * (
-                                int(np.prod(am["shape"])) + int(np.prod(bm["shape"]))
-                                + am["shape"][0] * bm["shape"][1]
-                            ) * np.dtype(am["dtype"]).itemsize,
-                        ))
-            await self.compute_api.submit_all(multiply_tasks)
-            results = await self._wait_tasks(multiply_tasks)
-            partials: dict[tuple[int, int], list[str]] = {(i, j): [] for i in range(a_rows) for j in range(b_cols)}
-            tile_shapes = {}
-            temporary_ids.update(oid for result in results for oid in result.output_object_ids)
-            for result in results:
-                if result.status is not TaskStatus.COMPLETED or len(result.output_object_ids) != 1:
+            def multiply_tasks():
+                for i in range(a_rows):
+                    for j in range(b_cols):
+                        for l in range(inner):
+                            aid, bid = a_ids[(i, l)], b_ids[(l, j)]
+                            am, bm = workload.layout[aid], workload.layout[bid]
+                            task_id = str(uuid4())
+                            yield ComputeTask(
+                                task_id, f"matrix-{task_id}", "matrix.multiply_block", (aid, bid),
+                                {"a_shape": list(am["shape"]), "b_shape": list(bm["shape"]),
+                                 "dtype": am["dtype"], "tile": [i, j]},
+                                estimated_memory_bytes=3 * (
+                                    int(np.prod(am["shape"])) + int(np.prod(bm["shape"]))
+                                    + am["shape"][0] * bm["shape"][1]
+                                ) * np.dtype(am["dtype"]).itemsize,
+                            )
+
+            async for task, result in self._run_bounded(multiply_tasks()):
+                temporary_ids.update(result.output_object_ids)
+                tile = tuple(result.output_metadata.get("tile", ()))
+                if result.status is not TaskStatus.COMPLETED or len(result.output_object_ids) != 1 or tile not in partials:
                     raise RuntimeError(f"matrix multiply task {result.task_id} failed: {result.error or result.status}")
                 oid = result.output_object_ids[0]
-                tile = task_tile[result.task_id]
                 partials[tile].append(oid)
                 tile_shapes[tile] = tuple(result.output_metadata["shape"])
 
             while any(len(ids) > 1 for ids in partials.values()):
-                additions = []
-                destinations = {}
-                for tile, ids in partials.items():
-                    next_level = []
-                    for pair_index in range(0, len(ids) - 1, 2):
-                        left, right = ids[pair_index:pair_index + 2]
-                        shape = tile_shapes[tile]
-                        dtype = workload.layout[a_ids[(tile[0], 0)]]["dtype"]
-                        task_id = str(uuid4())
-                        additions.append(ComputeTask(
-                            task_id, f"matrix-{task_id}", "matrix.add_block", (left, right),
-                            {"shape": list(shape), "dtype": dtype},
-                            estimated_memory_bytes=3 * int(np.prod(shape)) * np.dtype(dtype).itemsize,
-                        ))
-                        destinations[task_id] = tile
-                        next_level.append(task_id)
-                    if len(ids) % 2:
-                        next_level.append(ids[-1])
-                    partials[tile] = next_level
-                await self.compute_api.submit_all(additions)
-                sums = await self._wait_tasks(additions)
-                temporary_ids.update(oid for result in sums for oid in result.output_object_ids)
-                for result in sums:
-                    if result.status is not TaskStatus.COMPLETED or len(result.output_object_ids) != 1:
+                next_partials = {tile: [] for tile in partials}
+                def addition_tasks():
+                    for tile, ids in partials.items():
+                        for pair_index in range(0, len(ids) - 1, 2):
+                            left, right = ids[pair_index:pair_index + 2]
+                            shape = tile_shapes[tile]
+                            dtype = workload.layout[a_ids[(tile[0], 0)]]["dtype"]
+                            task_id = str(uuid4())
+                            yield ComputeTask(
+                                task_id, f"matrix-{task_id}", "matrix.add_block", (left, right),
+                                {"shape": list(shape), "dtype": dtype,
+                                 "tile": list(tile), "pair_index": pair_index},
+                                estimated_memory_bytes=3 * int(np.prod(shape)) * np.dtype(dtype).itemsize,
+                            )
+                        if len(ids) % 2:
+                            next_partials[tile].append(ids[-1])
+
+                async for task, result in self._run_bounded(addition_tasks()):
+                    temporary_ids.update(result.output_object_ids)
+                    tile = tuple(result.output_metadata.get("tile", ()))
+                    if result.status is not TaskStatus.COMPLETED or len(result.output_object_ids) != 1 or tile not in partials:
                         raise RuntimeError(f"matrix reduction task {result.task_id} failed: {result.error or result.status}")
-                    oid = result.output_object_ids[0]
-                    tile = destinations[result.task_id]
-                    partials[tile][partials[tile].index(result.task_id)] = oid
+                    next_partials[tile].append(result.output_object_ids[0])
+                partials = next_partials
 
             for (i, j), ids in partials.items():
                 oid = ids[0]
@@ -297,7 +330,7 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
                     "shape": tile_shapes[(i, j)],
                     "dtype": meta["dtype"], "matrix_shape": (m, n),
                 }
-        except Exception:
+        except BaseException:
             await self.cleanup(processed)
             raise
         finally:
@@ -309,11 +342,40 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         self.timings["processing"] = perf_counter() - started
         return processed
 
-    async def _wait_tasks(self, tasks):
-        wait_all = getattr(self.compute_api, "wait_all", None)
-        if callable(wait_all):
-            return await wait_all(tuple(task.task_id for task in tasks))
-        return await asyncio.gather(*(self.compute_api.wait(task.task_id) for task in tasks))
+    async def _run_bounded(self, tasks):
+        """Yield task results as they finish, with a bounded in-flight window."""
+        iterator = iter(tasks)
+        pending: dict[asyncio.Task, ComputeTask] = {}
+
+        async def submit_and_wait(task):
+            await self.compute_api.submit_all((task,))
+            return await self.compute_api.wait(task.task_id)
+
+        try:
+            while len(pending) < self.task_concurrency:
+                try:
+                    task = next(iterator)
+                except StopIteration:
+                    break
+                pending[asyncio.create_task(submit_and_wait(task))] = task
+            while pending:
+                done, _ = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for future in done:
+                    task = pending.pop(future)
+                    yield task, future.result()
+                    try:
+                        next_task = next(iterator)
+                    except StopIteration:
+                        continue
+                    pending[asyncio.create_task(submit_and_wait(next_task))] = next_task
+        finally:
+            if pending:
+                cancel = getattr(self.compute_api, "cancel", None)
+                if callable(cancel):
+                    await asyncio.gather(*(cancel(task.task_id) for task in pending.values()), return_exceptions=True)
+                for future in pending:
+                    future.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
 
     async def collect_result(self, workload: PreparedWorkload) -> np.ndarray:
         if not workload.object_ids:

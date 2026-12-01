@@ -1,0 +1,44 @@
+[
+  {
+    "dimension": 512,
+    "tile": 128,
+    "mode": "local_tiled",
+    "dtype": "float32",
+    "seed": 817,
+    "minimum_storage_bytes": 3145728,
+    "estimated_working_set_bytes": 7340032,
+    "preflight": null,
+    "median_s": 0.02867659999174066,
+    "variability_s": 0.010685000015655532,
+    "peak_rss_bytes": 42651648,
+    "scheduler": "locality",
+    "requested_input_access": "direct",
+    "max_pending": 4,
+    "poll_interval_s": 0.05,
+    "io_concurrency": 1,
+    "samples": [
+      {
+        "repetition": 0,
+        "end_to_end_s": 0.03810340000200085,
+        "compute_s": 0.006246700009796768,
+        "input_prepare_s": 0.026408500008983538,
+        "sampled_correct": true
+      },
+      {
+        "repetition": 1,
+        "end_to_end_s": 0.02741839998634532,
+        "compute_s": 0.005874299997230992,
+        "input_prepare_s": 0.017451399995479733,
+        "sampled_correct": true
+      },
+      {
+        "repetition": 2,
+        "end_to_end_s": 0.02867659999174066,
+        "compute_s": 0.005749500007368624,
+        "input_prepare_s": 0.0191777000145521,
+        "sampled_correct": true
+      }
+    ],
+    "verification": "sampled output cells"
+  }
+]

@@ -1,0 +1,392 @@
+[
+  {
+    "dimension": 512,
+    "tile": 256,
+    "mode": "direct",
+    "dtype": "float32",
+    "seed": 817,
+    "minimum_storage_bytes": 3145728,
+    "estimated_working_set_bytes": 5242880,
+    "preflight": {
+      "registered_nodes": 2,
+      "compute_workers": 2,
+      "reported_free_bytes": 2147483648,
+      "largest_node_bytes": 1073741824,
+      "required_working_set_bytes": 5242880
+    },
+    "median_s": 6.516054300009273,
+    "variability_s": 0.6840760000050068,
+    "peak_rss_bytes": 57274368,
+    "scheduler": "locality",
+    "requested_input_access": "direct",
+    "max_pending": 4,
+    "poll_interval_s": 0.05,
+    "io_concurrency": 1,
+    "samples": [
+      {
+        "repetition": 0,
+        "end_to_end_s": 6.516054300009273,
+        "compute_s": 4.3010012000158895,
+        "input_prepare_s": 0.04392520000692457,
+        "sampled_correct": true,
+        "connect_s": 0.05269770001177676,
+        "input_prepare_alloc_transfer_seal_s": 1.1364347000198904,
+        "adapter_chunking_s": 1.125125599995954,
+        "schedule_and_compute_wall_s": 4.3010012000158895,
+        "worker_compute_sum_s": 4.300949299999047,
+        "result_collection_s": 0.27684919998864643,
+        "cleanup_s": 0.6805471999978181,
+        "worker_task_count": 12,
+        "worker_node_ids": [
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522"
+        ],
+        "local_read_count": 24.0,
+        "local_read_bytes": 6291456.0,
+        "remote_read_count": 0.0,
+        "remote_read_bytes": 0.0,
+        "cache_hit_count": 8.0,
+        "cache_miss_count": 16.0,
+        "cache_bytes_avoided": 2097152.0,
+        "dsm_requests": 36.0,
+        "worker_execution_sum_s": 6.92966628074646,
+        "locality_ratio": 1.0,
+        "client_wire_bytes_sent": 2167932,
+        "client_wire_bytes_received": 1073374,
+        "client_requests_sent": 129,
+        "client_responses_received": 129,
+        "coordinator_node_wire_bytes": 9505311,
+        "node_wire_bytes": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": 9504740,
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": 571
+        },
+        "node_resources": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 3145728,
+            "cpu_percent": 30.1,
+            "available_memory_bytes": 1070596096,
+            "wire_bytes_delta": 9504740
+          },
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 0,
+            "cpu_percent": 14.9,
+            "available_memory_bytes": 1073741824,
+            "wire_bytes_delta": 571
+          }
+        },
+        "aggregate_node_used_bytes_before": 0,
+        "aggregate_node_used_bytes_after": 3145728,
+        "aggregate_node_cpu_percent": 22.5
+      },
+      {
+        "repetition": 1,
+        "end_to_end_s": 7.0034988000115845,
+        "compute_s": 4.733516999986023,
+        "input_prepare_s": 0.01874530001077801,
+        "sampled_correct": true,
+        "connect_s": 0.05194309999933466,
+        "input_prepare_alloc_transfer_seal_s": 1.1779750999994576,
+        "adapter_chunking_s": 1.1605678999912925,
+        "schedule_and_compute_wall_s": 4.733516999986023,
+        "worker_compute_sum_s": 4.733443300006911,
+        "result_collection_s": 0.2855453999945894,
+        "cleanup_s": 0.5201368000125512,
+        "worker_task_count": 12,
+        "worker_node_ids": [
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522"
+        ],
+        "local_read_count": 24.0,
+        "local_read_bytes": 6291456.0,
+        "remote_read_count": 0.0,
+        "remote_read_bytes": 0.0,
+        "cache_hit_count": 8.0,
+        "cache_miss_count": 16.0,
+        "cache_bytes_avoided": 2097152.0,
+        "dsm_requests": 36.0,
+        "worker_execution_sum_s": 7.769498825073242,
+        "locality_ratio": 1.0,
+        "client_wire_bytes_sent": 2171622,
+        "client_wire_bytes_received": 1074056,
+        "client_requests_sent": 136,
+        "client_responses_received": 136,
+        "coordinator_node_wire_bytes": 9506459,
+        "node_wire_bytes": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": 9505317,
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": 1142
+        },
+        "node_resources": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": {
+            "used_memory_bytes_before": 3145728,
+            "used_memory_bytes_after": 5242880,
+            "cpu_percent": 18.4,
+            "available_memory_bytes": 1068498944,
+            "wire_bytes_delta": 9505317
+          },
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 0,
+            "cpu_percent": 14.2,
+            "available_memory_bytes": 1073741824,
+            "wire_bytes_delta": 1142
+          }
+        },
+        "aggregate_node_used_bytes_before": 3145728,
+        "aggregate_node_used_bytes_after": 5242880,
+        "aggregate_node_cpu_percent": 16.299999999999997
+      },
+      {
+        "repetition": 2,
+        "end_to_end_s": 6.319422800006578,
+        "compute_s": 3.8997440000239294,
+        "input_prepare_s": 0.020758200000273064,
+        "sampled_correct": true,
+        "connect_s": 0.04477969999425113,
+        "input_prepare_alloc_transfer_seal_s": 1.3649825000029523,
+        "adapter_chunking_s": 1.3532734999898821,
+        "schedule_and_compute_wall_s": 3.8997440000239294,
+        "worker_compute_sum_s": 3.899705299991183,
+        "result_collection_s": 0.3654572000086773,
+        "cleanup_s": 0.6145873000205029,
+        "worker_task_count": 12,
+        "worker_node_ids": [
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522"
+        ],
+        "local_read_count": 24.0,
+        "local_read_bytes": 6291456.0,
+        "remote_read_count": 0.0,
+        "remote_read_bytes": 0.0,
+        "cache_hit_count": 8.0,
+        "cache_miss_count": 16.0,
+        "cache_bytes_avoided": 2097152.0,
+        "dsm_requests": 36.0,
+        "worker_execution_sum_s": 5.838850736618042,
+        "locality_ratio": 1.0,
+        "client_wire_bytes_sent": 2163256,
+        "client_wire_bytes_received": 1072016,
+        "client_requests_sent": 120,
+        "client_responses_received": 120,
+        "coordinator_node_wire_bytes": 9505311,
+        "node_wire_bytes": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": 9504740,
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": 571
+        },
+        "node_resources": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": {
+            "used_memory_bytes_before": 5242880,
+            "used_memory_bytes_after": 4194304,
+            "cpu_percent": 26.9,
+            "available_memory_bytes": 1069547520,
+            "wire_bytes_delta": 9504740
+          },
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 0,
+            "cpu_percent": 14.7,
+            "available_memory_bytes": 1073741824,
+            "wire_bytes_delta": 571
+          }
+        },
+        "aggregate_node_used_bytes_before": 5242880,
+        "aggregate_node_used_bytes_after": 4194304,
+        "aggregate_node_cpu_percent": 20.799999999999997
+      }
+    ],
+    "verification": "sampled output cells"
+  },
+  {
+    "dimension": 1024,
+    "tile": 256,
+    "mode": "direct",
+    "dtype": "float32",
+    "seed": 817,
+    "minimum_storage_bytes": 12582912,
+    "estimated_working_set_bytes": 29360128,
+    "preflight": {
+      "registered_nodes": 2,
+      "compute_workers": 2,
+      "reported_free_bytes": 2143289344,
+      "largest_node_bytes": 1073741824,
+      "required_working_set_bytes": 29360128
+    },
+    "median_s": 83.22366930000135,
+    "variability_s": 4.7798889000259805,
+    "peak_rss_bytes": 71737344,
+    "scheduler": "locality",
+    "requested_input_access": "direct",
+    "max_pending": 4,
+    "poll_interval_s": 0.05,
+    "io_concurrency": 1,
+    "samples": [
+      {
+        "repetition": 0,
+        "end_to_end_s": 86.63031490001595,
+        "compute_s": 57.97640909999609,
+        "input_prepare_s": 0.06850049999775365,
+        "sampled_correct": true,
+        "connect_s": 0.05199969999375753,
+        "input_prepare_alloc_transfer_seal_s": 15.524800899991533,
+        "adapter_chunking_s": 15.511434999993071,
+        "schedule_and_compute_wall_s": 57.97640909999609,
+        "worker_compute_sum_s": 57.976267799997004,
+        "result_collection_s": 3.289681099995505,
+        "cleanup_s": 9.480436099984217,
+        "worker_task_count": 112,
+        "worker_node_ids": [
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522"
+        ],
+        "local_read_count": 224.0,
+        "local_read_bytes": 58720256.0,
+        "remote_read_count": 0.0,
+        "remote_read_bytes": 0.0,
+        "cache_hit_count": 96.0,
+        "cache_miss_count": 128.0,
+        "cache_bytes_avoided": 25165824.0,
+        "dsm_requests": 336.0,
+        "worker_execution_sum_s": 70.1961350440979,
+        "locality_ratio": 1.0,
+        "client_wire_bytes_sent": 14371645,
+        "client_wire_bytes_received": 4423654,
+        "client_requests_sent": 1342,
+        "client_responses_received": 1342,
+        "coordinator_node_wire_bytes": 73467872,
+        "node_wire_bytes": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": 72671154,
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": 796718
+        },
+        "node_resources": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": {
+            "used_memory_bytes_before": 4194304,
+            "used_memory_bytes_after": 5242880,
+            "cpu_percent": 26.2,
+            "available_memory_bytes": 1068498944,
+            "wire_bytes_delta": 72671154
+          },
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 0,
+            "cpu_percent": 24.1,
+            "available_memory_bytes": 1073741824,
+            "wire_bytes_delta": 796718
+          }
+        },
+        "aggregate_node_used_bytes_before": 4194304,
+        "aggregate_node_used_bytes_after": 5242880,
+        "aggregate_node_cpu_percent": 25.15
+      },
+      {
+        "repetition": 1,
+        "end_to_end_s": 83.22366930000135,
+        "compute_s": 53.92695850000018,
+        "input_prepare_s": 0.08731259999331087,
+        "sampled_correct": true,
+        "connect_s": 0.09462699998402968,
+        "input_prepare_alloc_transfer_seal_s": 15.989109199988889,
+        "adapter_chunking_s": 15.969108499994036,
+        "schedule_and_compute_wall_s": 53.92695850000018,
+        "worker_compute_sum_s": 53.92680739998468,
+        "result_collection_s": 3.495825899997726,
+        "cleanup_s": 9.416770900017582,
+        "worker_task_count": 112,
+        "worker_node_ids": [
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522"
+        ],
+        "local_read_count": 224.0,
+        "local_read_bytes": 58720256.0,
+        "remote_read_count": 0.0,
+        "remote_read_bytes": 0.0,
+        "cache_hit_count": 96.0,
+        "cache_miss_count": 128.0,
+        "cache_bytes_avoided": 25165824.0,
+        "dsm_requests": 336.0,
+        "worker_execution_sum_s": 64.89056181907654,
+        "locality_ratio": 1.0,
+        "client_wire_bytes_sent": 12498207,
+        "client_wire_bytes_received": 4415000,
+        "client_requests_sent": 1268,
+        "client_responses_received": 1268,
+        "coordinator_node_wire_bytes": 73467871,
+        "node_wire_bytes": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": 72671153,
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": 796718
+        },
+        "node_resources": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": {
+            "used_memory_bytes_before": 5242880,
+            "used_memory_bytes_after": 2883584,
+            "cpu_percent": 22.0,
+            "available_memory_bytes": 1070858240,
+            "wire_bytes_delta": 72671153
+          },
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 0,
+            "cpu_percent": 15.2,
+            "available_memory_bytes": 1073741824,
+            "wire_bytes_delta": 796718
+          }
+        },
+        "aggregate_node_used_bytes_before": 5242880,
+        "aggregate_node_used_bytes_after": 2883584,
+        "aggregate_node_cpu_percent": 18.6
+      },
+      {
+        "repetition": 2,
+        "end_to_end_s": 81.85042599998997,
+        "compute_s": 52.55818079999881,
+        "input_prepare_s": 0.05576499999733642,
+        "sampled_correct": true,
+        "connect_s": 0.04673619999084622,
+        "input_prepare_alloc_transfer_seal_s": 16.057632699987153,
+        "adapter_chunking_s": 16.045162900001742,
+        "schedule_and_compute_wall_s": 52.55818079999881,
+        "worker_compute_sum_s": 52.558080900023924,
+        "result_collection_s": 3.30859539998346,
+        "cleanup_s": 9.614096699981019,
+        "worker_task_count": 112,
+        "worker_node_ids": [
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522"
+        ],
+        "local_read_count": 224.0,
+        "local_read_bytes": 58720256.0,
+        "remote_read_count": 0.0,
+        "remote_read_bytes": 0.0,
+        "cache_hit_count": 96.0,
+        "cache_miss_count": 128.0,
+        "cache_bytes_avoided": 25165824.0,
+        "dsm_requests": 336.0,
+        "worker_execution_sum_s": 61.98767137527466,
+        "locality_ratio": 1.0,
+        "client_wire_bytes_sent": 9583530,
+        "client_wire_bytes_received": 4409432,
+        "client_requests_sent": 1207,
+        "client_responses_received": 1207,
+        "coordinator_node_wire_bytes": 73466723,
+        "node_wire_bytes": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": 72670576,
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": 796147
+        },
+        "node_resources": {
+          "ee743de2-32c4-4689-a9dd-ccb5ce19b522": {
+            "used_memory_bytes_before": 2883584,
+            "used_memory_bytes_after": 4980736,
+            "cpu_percent": 27.1,
+            "available_memory_bytes": 1068761088,
+            "wire_bytes_delta": 72670576
+          },
+          "b974ab10-4063-4a45-9dc4-59e61cf87a24": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 0,
+            "cpu_percent": 13.2,
+            "available_memory_bytes": 1073741824,
+            "wire_bytes_delta": 796147
+          }
+        },
+        "aggregate_node_used_bytes_before": 2883584,
+        "aggregate_node_used_bytes_after": 4980736,
+        "aggregate_node_cpu_percent": 20.15
+      }
+    ],
+    "verification": "sampled output cells"
+  }
+]

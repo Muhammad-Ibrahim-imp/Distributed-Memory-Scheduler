@@ -18,6 +18,7 @@ from network.tcp.network_state import RegistryNetworkStateProvider
 from network.tcp.resource_state import RegistryResourceProvider
 from common.types.security import EventType, Result, Severity
 from common.types.generation import CoordinatorGeneration
+from network.tcp.event_loop import run as run_event_loop
 
 # A2's Runtime and Directory
 from dsm.runtime import Runtime
@@ -67,6 +68,7 @@ class DynamicNodeProvider(NodeStateProvider):
 
     def get_nodes(self):
         out = []
+        self.last_rejections = {}
         for nid in self.registry.list_ids():
             try:
                 r = self.res.get_resource_state(nid)
@@ -76,8 +78,8 @@ class DynamicNodeProvider(NodeStateProvider):
                     node_id=nid, free_ram=r.free_ram, cpu_usage=r.cpu_usage,
                     latency=n.latency, bandwidth=n.bandwidth, health=r.health, security_state=s
                 ))
-            except Exception:
-                pass
+            except Exception as exc:
+                self.last_rejections[nid] = f"resource/network state unavailable: {exc}"
         return out
 
 
@@ -137,6 +139,7 @@ async def main():
         runtime=runtime, registry=registry, trust=sec_provider, audit=core.audit,
         enrollment=enrollment,
         generation=generation,
+        rate_limit_policy=security_config.rate_limit,
     )
 
     # 7. TLS Error Handler
@@ -179,4 +182,4 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    run_event_loop(main)

@@ -10,6 +10,7 @@ from network.tcp.node_service import NodeService
 from compute import ComputeWorker, HandlerRegistry
 from application.image_processing.compute_handlers import register_image_handlers
 from application.matrix_multiplication.compute_handlers import register_matrix_handlers
+from network.tcp.event_loop import run as run_event_loop
 
 async def main():
     cpu_threads = int(os.environ.get("NODE_CPU_THREADS", "1"))
@@ -35,12 +36,14 @@ async def main():
     # Quota settings from M5's config
     mem_fraction = 0.5
     max_objects = 10000
+    token_ttl_seconds = 300
     try:
         with open(os.environ.get("DSM_SECURITY_CONFIG", "configs/security.yaml"), "r") as f:
             cfg = yaml.safe_load(f)
             limits = cfg.get("rate_limit", {}).get("node_level", {})
             mem_fraction = limits.get("max_memory_fraction_per_client", 0.5)
             max_objects = limits.get("max_objects_per_client", 10000)
+            token_ttl_seconds = cfg.get("token", {}).get("ttl_seconds", 300)
     except FileNotFoundError:
         pass
 
@@ -84,10 +87,11 @@ async def main():
         client_cert=node_cert, client_key=node_key,
         server_hostname=os.environ.get("DSM_TLS_SERVER_NAME", "coordinator"),
         compute_worker=compute_worker,
+        token_ttl_seconds=int(token_ttl_seconds),
     )
     
     print(f"[node] starting {node_id} targeting {host}:{port}")
     await service.run()
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    run_event_loop(main)

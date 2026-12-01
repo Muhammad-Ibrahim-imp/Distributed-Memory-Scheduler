@@ -1,4 +1,5 @@
 import asyncio
+import socket
 import pytest
 from common.protocol import dsm_pb2
 from common.types.errors import DSMTimeoutError
@@ -23,6 +24,9 @@ async def _pair():
 
 async def test_roundtrip():
     client, server = await _pair()
+    assert client.writer.get_extra_info("socket").getsockopt(
+        socket.IPPROTO_TCP, socket.TCP_NODELAY
+    ) == 1
     client.start(); server.start()
 
     async def echo(env):

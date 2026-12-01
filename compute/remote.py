@@ -28,6 +28,23 @@ class NetworkComputeAPI:
         self._statuses: dict[str, TaskStatus] = {}
         self._watchers: dict[str, asyncio.Task] = {}
         self._slot_held: set[str] = set()
+        self._completion_events: dict[str, asyncio.Event] = {}
+        self._push_results: dict[str, ComputeResult] = {}
+        add_listener = getattr(dsm_api, "add_compute_listener", None)
+        self._push_notifications = callable(add_listener)
+        if callable(add_listener):
+            add_listener(self._on_compute_notification)
+
+    def _on_compute_notification(self, data) -> None:
+        result = self._result(data)
+        if result.status not in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED):
+            return
+        self._push_results[result.task_id] = result
+        self._results[result.task_id] = result
+        self._statuses[result.task_id] = result.status
+        event = self._completion_events.get(result.task_id)
+        if event is not None:
+            event.set()
 
     async def submit(self, task: ComputeTask) -> str:
         await self._pending.acquire()
@@ -47,7 +64,8 @@ class NetworkComputeAPI:
             response = await self.dsm._call(env)
             result = self._result(response.compute_response)
             self._slot_held.add(task.task_id)
-            self._statuses[task.task_id] = result.status
+            self._statuses[task.task_id] = self._push_results.get(task.task_id, result).status
+            result = self._push_results.get(task.task_id, result)
             if result.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED):
                 self._results[task.task_id] = result
                 self._release_slot(task.task_id)
@@ -104,14 +122,27 @@ class NetworkComputeAPI:
         )
 
     async def _watch(self, task_id: str):
+        event = self._completion_events.setdefault(task_id, asyncio.Event())
         try:
             while True:
-                result = await self._request_status(task_id)
+                result = self._push_results.get(task_id)
+                if result is None:
+                    try:
+                        timeout = max(1.0, self._poll_interval) if self._push_notifications else self._poll_interval
+                        await asyncio.wait_for(event.wait(), timeout=timeout)
+                    except asyncio.TimeoutError:
+                        # Older coordinators do not send completion notifications.
+                        result = await self._request_status(task_id)
+                else:
+                    event.clear()
+                if result is None:
+                    result = self._push_results.get(task_id)
+                if result is None:
+                    continue
                 self._statuses[task_id] = result.status
                 if result.status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED):
                     self._results[task_id] = result
                     return
-                await asyncio.sleep(self._poll_interval)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -121,6 +152,7 @@ class NetworkComputeAPI:
             )
         finally:
             self._watchers.pop(task_id, None)
+            self._completion_events.pop(task_id, None)
             self._release_slot(task_id)
 
     async def _request_status(self, task_id: str) -> ComputeResult:
@@ -128,7 +160,8 @@ class NetworkComputeAPI:
         # status RPCs so a large tile batch cannot flood the coordinator.
         async with self._status_poll_lock:
             loop = asyncio.get_running_loop()
-            delay = self._poll_interval - (loop.time() - self._last_status_poll)
+            # Shared pacing across every task watcher on this connection.
+            delay = max(0.1, self._poll_interval) - (loop.time() - self._last_status_poll)
             if delay > 0:
                 await asyncio.sleep(delay)
             result = await self._request("compute_status", task_id)
@@ -153,13 +186,18 @@ class NetworkComputeAPI:
         return self._results.get(task_id)
 
     async def wait(self, task_id: str) -> ComputeResult:
-        while True:
-            result = await self.get_result(task_id)
-            if result is not None:
-                return result
-            if task_id not in self._statuses:
-                raise KeyError(task_id)
-            await asyncio.sleep(self._poll_interval)
+        result = self._results.get(task_id)
+        if result is not None:
+            return result
+        if task_id not in self._statuses:
+            raise KeyError(task_id)
+        watcher = self._watchers.get(task_id)
+        if watcher is not None:
+            await asyncio.shield(watcher)
+        result = self._results.get(task_id)
+        if result is None:
+            raise RuntimeError(f"compute task {task_id!r} ended without a result")
+        return result
 
     async def cancel(self, task_id: str) -> bool:
         result = await self._request("compute_cancel", task_id)

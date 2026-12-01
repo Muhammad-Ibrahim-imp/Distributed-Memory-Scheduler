@@ -118,8 +118,9 @@ def main() -> int:
                 # Native is permitted only when the two inputs and output fit as RAM arrays.
                 if estimate > 0.7 * _available_ram():
                     p.error("native mode exceeds 70% of available RAM; use local_tiled")
-                np.save(cp, np.asarray(aa) @ np.asarray(bb))
+                product = np.asarray(aa) @ np.asarray(bb)
                 compute = perf_counter() - mode_started
+                np.save(cp, product)
             elif a.mode == "local_tiled":
                 compute = local_tiled(aa, bb, cp, a.tile)
             else:

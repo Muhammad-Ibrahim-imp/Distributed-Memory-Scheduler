@@ -1,5 +1,8 @@
 import asyncio
+import os
+import random
 import time
+import weakref
 
 from common.protocol import dsm_pb2
 from common.types.errors import RateLimitedError, TokenExpiredError
@@ -21,12 +24,28 @@ class RemoteDSMAPI:
         self.refresh_callback = refresh_callback   # optional override; default is the built-in refresh
         self.coordinator_generation = ""
         self._counter = 0
+        self._compute_listeners = []
+        self._refresh_lock = asyncio.Lock()
+        self._request_pace_lock = asyncio.Lock()
+        try:
+            from security.config import load_security_config
+            request_policy = load_security_config(
+                os.environ.get("DSM_SECURITY_CONFIG") or None
+            ).rate_limit.connection_level
+            self._request_capacity = request_policy.bucket_capacity
+            self._request_rate = request_policy.refill_per_second
+        except (OSError, ValueError):
+            self._request_capacity = 20
+            self._request_rate = 5.0
+        self._request_tokens = float(self._request_capacity)
+        self._request_last = 0.0
 
     async def connect(self):
         reader, writer = await asyncio.open_connection(
             self.host, self.port, ssl=client_context(), server_hostname=self.server_hostname
         )
         self.connection = Connection(reader, writer)
+        self.connection.set_handler(self._handle_notification)
         self.connection.start()
         if self.identity and self.credential:
             await self._refresh()
@@ -37,6 +56,22 @@ class RemoteDSMAPI:
     async def close(self):
         if self.connection:
             await self.connection.close()
+
+    def add_compute_listener(self, listener):
+        self._compute_listeners.append(weakref.WeakMethod(listener))
+
+    async def _handle_notification(self, env):
+        if env.WhichOneof("payload") != "compute_response":
+            return
+        if not env.compute_response.request_id.startswith("compute-complete-"):
+            return
+        active = []
+        for listener_ref in self._compute_listeners:
+            listener = listener_ref()
+            if listener is not None:
+                active.append(listener_ref)
+                listener(env.compute_response)
+        self._compute_listeners = active
 
     def _rid(self) -> str:
         self._counter += 1
@@ -65,40 +100,65 @@ class RemoteDSMAPI:
         self.credential = resp.register_response.credential
         self.coordinator_generation = resp.coordinator_generation
 
-    async def _refresh(self):
+    async def _refresh(self, expected_token: str | None = None):
         """Exchange the credential for a fresh token."""
-        if self.refresh_callback is not None:
-            self.token = self.refresh_callback(self.token)
-            return
-        env = self._env()
-        env.refresh.request_id = self._rid()
-        env.refresh.identity = self.identity or ""
-        env.refresh.credential = self.credential or ""
-        resp = await self.connection.call(env)
-        if resp.WhichOneof("payload") == "error":
-            raise code_to_error(resp.error.code, resp.error.message)
-        if not resp.coordinator_generation:
-            raise ConnectionError("coordinator omitted its generation during refresh")
-        self.token = resp.refresh_response.token
-        self.coordinator_generation = resp.coordinator_generation
+        async with self._refresh_lock:
+            if expected_token is not None and self.token != expected_token:
+                return
+            if self.refresh_callback is not None:
+                self.token = self.refresh_callback(self.token)
+                return
+            env = self._env()
+            env.refresh.request_id = self._rid()
+            env.refresh.identity = self.identity or ""
+            env.refresh.credential = self.credential or ""
+            resp = await self.connection.call(env)
+            if resp.WhichOneof("payload") == "error":
+                raise code_to_error(resp.error.code, resp.error.message)
+            if not resp.coordinator_generation:
+                raise ConnectionError("coordinator omitted its generation during refresh")
+            self.token = resp.refresh_response.token
+            self.coordinator_generation = resp.coordinator_generation
 
     async def _call(self, env):
-        for attempt in range(31):
+        for attempt in range(8):
+            # Concurrent callers may have refreshed while this envelope waited.
+            env.token = self.token or ""
+            if env.WhichOneof("payload") not in (
+                "compute_submit", "compute_status", "compute_cancel", "compute_object_access"
+            ):
+                async with self._request_pace_lock:
+                    loop = asyncio.get_running_loop()
+                    while True:
+                        now = loop.time()
+                        if not self._request_last:
+                            self._request_last = now
+                        self._request_tokens = min(
+                            self._request_capacity,
+                            self._request_tokens + (now - self._request_last) * self._request_rate,
+                        )
+                        self._request_last = now
+                        if self._request_tokens >= 1:
+                            self._request_tokens -= 1
+                            break
+                        await asyncio.sleep((1 - self._request_tokens) / self._request_rate)
+            # A refresh may have completed while this call waited for pacing.
+            env.token = self.token or ""
             resp = await self.connection.call(env)
             if resp.WhichOneof("payload") != "error":
                 return resp
             err = code_to_error(resp.error.code, resp.error.message)
             if isinstance(err, TokenExpiredError):
-                await self._refresh()
-                env.token = self.token
-            elif isinstance(err, RateLimitedError) and attempt < 30:
-                await asyncio.sleep(0.2)
+                await self._refresh(expected_token=env.token)
+            elif isinstance(err, RateLimitedError) and attempt < 7:
+                await asyncio.sleep(min(2.0, 0.1 * (2 ** attempt)) + random.uniform(0, 0.05))
             else:
                 raise err
             # Rejected requests may be retried with the same request id, but
             # replay protection requires a fresh nonce and current timestamp.
             env.nonce = self._rid()
             env.timestamp = time.time()
+        raise RateLimitedError("request retry budget exhausted")
 
     async def alloc(self, size: int) -> str:
         env = self._env()

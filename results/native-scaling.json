@@ -1,0 +1,86 @@
+[
+  {
+    "dimension": 512,
+    "tile": 256,
+    "mode": "native",
+    "dtype": "float32",
+    "seed": 817,
+    "minimum_storage_bytes": 3145728,
+    "estimated_working_set_bytes": 5242880,
+    "preflight": null,
+    "median_s": 0.02254550001816824,
+    "variability_s": 0.006049600022379309,
+    "peak_rss_bytes": 43241472,
+    "scheduler": "locality",
+    "requested_input_access": "direct",
+    "max_pending": 4,
+    "poll_interval_s": 0.05,
+    "io_concurrency": 1,
+    "samples": [
+      {
+        "repetition": 0,
+        "end_to_end_s": 0.028333500027656555,
+        "compute_s": 0.004118400014704093,
+        "input_prepare_s": 0.02420080002048053,
+        "sampled_correct": true
+      },
+      {
+        "repetition": 1,
+        "end_to_end_s": 0.022283900005277246,
+        "compute_s": 0.004055800003698096,
+        "input_prepare_s": 0.018209900008514524,
+        "sampled_correct": true
+      },
+      {
+        "repetition": 2,
+        "end_to_end_s": 0.02254550001816824,
+        "compute_s": 0.003921900002751499,
+        "input_prepare_s": 0.018608500016853213,
+        "sampled_correct": true
+      }
+    ],
+    "verification": "sampled output cells"
+  },
+  {
+    "dimension": 1024,
+    "tile": 256,
+    "mode": "native",
+    "dtype": "float32",
+    "seed": 817,
+    "minimum_storage_bytes": 12582912,
+    "estimated_working_set_bytes": 29360128,
+    "preflight": null,
+    "median_s": 0.07128249999368563,
+    "variability_s": 0.005961000017123297,
+    "peak_rss_bytes": 54743040,
+    "scheduler": "locality",
+    "requested_input_access": "direct",
+    "max_pending": 4,
+    "poll_interval_s": 0.05,
+    "io_concurrency": 1,
+    "samples": [
+      {
+        "repetition": 0,
+        "end_to_end_s": 0.06822839999222197,
+        "compute_s": 0.02141819999087602,
+        "input_prepare_s": 0.04679180000675842,
+        "sampled_correct": true
+      },
+      {
+        "repetition": 1,
+        "end_to_end_s": 0.07128249999368563,
+        "compute_s": 0.02180499999667518,
+        "input_prepare_s": 0.04945849999785423,
+        "sampled_correct": true
+      },
+      {
+        "repetition": 2,
+        "end_to_end_s": 0.07418940000934526,
+        "compute_s": 0.022640000010142103,
+        "input_prepare_s": 0.05151829999522306,
+        "sampled_correct": true
+      }
+    ],
+    "verification": "sampled output cells"
+  }
+]

@@ -3,6 +3,7 @@ environment (DSM_TOKEN_KEY), never from the file."""
 from __future__ import annotations
 
 import os
+import math
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,36 @@ class ConnectionRateLimit:               # B1
     bucket_capacity: int = 20
     refill_per_second: float = 5
 
+    def __post_init__(self):
+        _validate_rate(self)
+
+
+@dataclass(frozen=True)
+class ComputeRateLimit:
+    bucket_capacity: int = 128
+    refill_per_second: float = 64
+
+    def __post_init__(self):
+        _validate_rate(self)
+
+
+@dataclass(frozen=True)
+class PreAuthRateLimit:
+    bucket_capacity: int = 20
+    refill_per_second: float = 5
+
+    def __post_init__(self):
+        _validate_rate(self)
+
+
+def _validate_rate(policy):
+    if (not isinstance(policy.bucket_capacity, int) or isinstance(policy.bucket_capacity, bool)
+            or policy.bucket_capacity <= 0
+            or not isinstance(policy.refill_per_second, (int, float))
+            or isinstance(policy.refill_per_second, bool)
+            or not math.isfinite(policy.refill_per_second) or policy.refill_per_second <= 0):
+        raise ValueError("rate limit capacity and refill_per_second must be positive")
+
 
 @dataclass(frozen=True)
 class NodeRateLimit:                     # A1
@@ -47,6 +78,8 @@ class NodeRateLimit:                     # A1
 @dataclass(frozen=True)
 class RateLimitPolicy:
     connection_level: ConnectionRateLimit = field(default_factory=ConnectionRateLimit)
+    compute_level: ComputeRateLimit = field(default_factory=ComputeRateLimit)
+    pre_auth_level: PreAuthRateLimit = field(default_factory=PreAuthRateLimit)
     node_level: NodeRateLimit = field(default_factory=NodeRateLimit)
 
 
@@ -113,6 +146,8 @@ def load_security_config(path: str | Path | None = None) -> SecurityConfig:
         replay_protection=_build(ReplayPolicy, raw.get("replay_protection")),
         rate_limit=RateLimitPolicy(
             connection_level=_build(ConnectionRateLimit, rl.get("connection_level")),
+            compute_level=_build(ComputeRateLimit, rl.get("compute_level")),
+            pre_auth_level=_build(PreAuthRateLimit, rl.get("pre_auth_level")),
             node_level=_build(NodeRateLimit, rl.get("node_level"))),
         trust_state=TrustPolicy(suspicious_trigger=trig, **trust),
         enrollment=_build(EnrollmentPolicy, raw.get("enrollment")),

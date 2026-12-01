@@ -48,6 +48,15 @@ def test_state_scheduler_excludes_nodes_that_already_rejected_alloc() -> None:
     assert decision.node_id == "node-2"
 
 
+def test_empty_registry_placement_error_reports_candidate_rejections() -> None:
+    provider = StaticNodeState([])
+    provider.last_rejections = {"node-1": "no resource state: heartbeat missing"}
+    scheduler = DefaultScheduler(policy=FirstNodePolicy(), node_state_provider=provider)
+
+    with pytest.raises(RuntimeError, match="heartbeat missing"):
+        scheduler.select_node_from_state("object-1", 1)
+
+
 @pytest.mark.parametrize("state", [TrustState.SUSPICIOUS, TrustState.QUARANTINED, TrustState.REVOKED])
 def test_scheduler_refreshes_and_excludes_every_non_trusted_state(state: TrustState) -> None:
     trust = MutableTrust(state)
