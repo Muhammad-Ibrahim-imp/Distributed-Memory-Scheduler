@@ -9,7 +9,7 @@ from common.protocol import dsm_pb2
 from common.types.errors import DSMTimeoutError
 from network.serialization.framing import read_frame, write_frame
 
-DEFAULT_TIMEOUT = 10.0
+DEFAULT_TIMEOUT = 120.0
 
 def request_id_of(env: dsm_pb2.Envelope) -> str | None:
     field = env.WhichOneof("payload")

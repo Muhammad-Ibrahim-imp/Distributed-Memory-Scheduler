@@ -103,7 +103,7 @@ class ObjectManager:
         scheduler: Scheduler,
         security: AccessChecker,
         config: ObjectManagerConfig = ObjectManagerConfig(),
-        node_timeout: float = 5.0,
+        node_timeout: float = 60.0,
         cache: ObjectCache | None = None,
         coordinator_generation: str | None = None,
     ) -> None:
