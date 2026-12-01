@@ -27,6 +27,7 @@ async def main(comparison="tile"):
     expected = left @ right
     variants = {
         "tile": (128, 256),
+        "tile-fused": (128, 256),
         "completion": ("poll", "wait"),
         "upload": ("waves", "rolling"),
         "fused": ("separate", "fused", "separate/wait", "fused/wait"),
@@ -42,12 +43,12 @@ async def main(comparison="tile"):
         }
         for repetition in range(4):
             for variant in (variants if repetition % 2 == 0 else reversed(variants)):
-                tile = variant if comparison == "tile" else 128
+                tile = variant if isinstance(variant, int) else 128
                 adapter = MatrixMultiplicationAdapter(
                     client, tile, apis[variant],
                     io_concurrency=4 if comparison in ("upload", "combined") else 1,
                     rolling_upload=str(variant).startswith("rolling"),
-                    fused_upload=str(variant).startswith("fused"),
+                    fused_upload=comparison == "tile-fused" or str(variant).startswith("fused"),
                 )
                 before = client.connection.stats()["requests_sent"]
                 started = time.perf_counter()
@@ -68,5 +69,6 @@ async def main(comparison="tile"):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--comparison", choices=("tile", "completion", "upload", "combined", "fused"), default="tile")
+    parser.add_argument("--comparison", choices=("tile", "tile-fused", "completion", "upload", "combined", "fused"),
+                        default="tile")
     asyncio.run(main(parser.parse_args().comparison))

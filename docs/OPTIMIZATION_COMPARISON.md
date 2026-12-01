@@ -12,6 +12,9 @@ The earlier report covers reduced copying and the tile-size sweep. This follow-u
 | Zarr vs NPY local tile reads, 512 × 512 matrices and 64-wide tiles | 4.06 ms | 262.74 ms | Checksums matched. NPY was faster on this local dense workload |
 | Explicit TCP_NODELAY, 400 sequential Protocol Buffer echo requests | 60.98 ms | 58.83 ms | The seven measured sample ranges overlapped |
 | Compute scheduling, round robin vs locality | 9.382 s, 25% local input bytes | 9.115 s, 67% local input bytes | Locality reduced mediated reads in this measured pair |
+| Increase tile width with fused uploads already enabled | 6.365 s, 110 requests at 128 | 1.204 s, 16 requests at 256 | 81% lower median time for this small multiply |
+| Persist a local burst of 128 audit events in SQLite | 514.97 ms | 43.29 ms | 92% lower median burst time |
+| Shard the in-memory object directory into 16 dictionaries | 0.2651 s | 0.5914 s | Sharding was slower in all five paired rounds |
 
 The fused RPC uses the same authenticated owner and existing object lifecycle operations. It reduces client round trips while preserving placement order. The coordinator still performs allocation, writing and sealing against the node. The branch exposes the variant as `fused_upload=True` for remote matrix clients.
 
@@ -19,14 +22,20 @@ Rolling uploads are available with `rolling_upload=True` and concurrency above o
 
 The scheduler comparison used separate coordinator startups with `DSM_COMPUTE_SCHEDULER` set explicitly to `round_robin` and `locality`. A longer initial run stopped with a worker serialization error. The retry completed one warm-up and one measured run per policy. The measured workloads each read 1.5 MiB of inputs. The local share rose from 0.375 MiB to 1 MiB under locality. This sample is too small to establish a repeatable timing difference.
 
+A separate TLS smoke test enabled fused uploads, completion waits, locality, explicit TCP_NODELAY, the 16-shard directory and batched audits together. The measured 128-wide workload matched NumPy and took 6.139 s after one warm-up. This verifies that the flags can run together. The paired four-way fused comparison provides the timing attribution.
+
 The coordinator and node entry points accept `DSM_EVENT_LOOP=uvloop` when uvloop is installed on a supported host. The Windows test host uses asyncio. The available WSL environment failed to start, so this comparison has no Linux timing.
 
-The full unit suite on the follow-up code passed **445 tests with 1 skipped**. The prior 545-test full regression result applies to the earlier copy reductions. The fused-upload and completion benchmarks exercised the follow-up code using real TLS coordinator and worker processes.
+The initial follow-up unit suite passed **445 tests with 1 skipped**, and the three-node TLS integration test passed. After the audit change, the audit and persistence suite passed **29 tests**. The prior 545-test full regression result applies to the earlier copy reductions.
+
+`DSM_BATCH_AUDIT=1` groups eligible coordinator audit records into SQLite transactions on a background thread. Requests wait for the commit and listener notification. Each batch contains at most 64 records. The local audit comparison used seven measured pairs after a warm-up and counted every database row. It measures audit bursts and does not establish a matrix workload speedup.
+
+Set `DSM_DIRECTORY_SHARDS=16` to reproduce the sharded layout on the coordinator. The local comparison timed inserts, lookups, a full node-state scan and removal for 100,000 records. Sharding adds an ordered index and a hash lookup. Both variants retain per-object locks and run directory operations on one event loop.
 
 ## Reproduction
 
-Start the normal TLS coordinator and nodes with a test client identity. Use single-threaded BLAS and set the standard coordinator host, port, certificate and enrollment configuration. Run `python -m benchmarks.compare_matrix_tiles --comparison fused` for the four upload and completion combinations, or pass `completion`, `upload`, `combined` or `tile`. Use `python scripts/benchmark_zarr_input.py --dimension 512 --tile 64 --repeats 3 --work-dir .test-tmp/zarr-benchmark` to compare local input reads with the optional Zarr library installed.
+Start the normal TLS coordinator and nodes with a test client identity. Use single-threaded BLAS and set the standard coordinator host, port, certificate and enrollment configuration. Run `python -m benchmarks.compare_matrix_tiles --comparison fused` for the four upload and completion combinations, or pass `completion`, `upload`, `combined`, `tile` or `tile-fused`. Use `python scripts/benchmark_zarr_input.py --dimension 512 --tile 64 --repeats 3 --work-dir .test-tmp/zarr-benchmark` to compare local input reads with the optional Zarr library installed.
 
 The existing connection already reuses the TLS session and the coordinator already holds rate-limit and trust state in memory. The rolling upload variant overlaps operations within the input stage. It keeps the existing boundary between input preparation and compute.
 
-The larger alternatives from the document still require separate implementations and acceptance tests. Those include a compiled or gRPC gateway, native data-plane extensions, asynchronous durable audit batching, directory sharding, external metadata and a durable task queue. A gateway comparison would need equivalent certificate and identity handling. The storage and queue variants would need equivalent recovery and durability guarantees.
+The larger alternatives from the document still require separate implementations and acceptance tests. Those include a compiled or gRPC gateway, external metadata and a durable task queue. A gateway comparison would need equivalent certificate and identity handling. The storage and queue variants would need equivalent recovery and durability guarantees.
