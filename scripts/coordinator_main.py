@@ -174,6 +174,7 @@ async def main():
         probe.stop()
         probe_task.cancel()
         await server.stop()
+        await core.audit.drain()
         core.audit.close()
         repository.close()
 

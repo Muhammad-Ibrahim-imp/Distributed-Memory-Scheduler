@@ -759,10 +759,11 @@ class CoordinatorServer:
         # Use IP for pre-auth events, identity for post-auth events
         actor = actor_id if actor_id else (env.identity or "-")
         try:
-            self.audit.log_security_event(
-                EventType(event_type_name), actor,
-                Severity.WARNING, Result(result), self._rid_of(env) or "-", **extra
-            )
+            args = (EventType(event_type_name), actor, Severity.WARNING, Result(result), self._rid_of(env) or "-")
+            if os.environ.get("DSM_BATCH_AUDIT") == "1":
+                await self.audit.log_security_event_batched(*args, **extra)
+            else:
+                self.audit.log_security_event(*args, **extra)
         except Exception:
             pass
 

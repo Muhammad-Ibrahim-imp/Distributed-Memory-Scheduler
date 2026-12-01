@@ -133,12 +133,18 @@ class SecurityRepository:
         ).fetchone() is not None)
 
     def add_audit_event(self, event: SecurityEvent) -> None:
-        encoded = json.dumps(event.to_dict(), sort_keys=True, default=str)
-        self.database.run(lambda db: db.execute(
+        self.add_audit_events((event,))
+
+    def add_audit_events(self, events) -> None:
+        rows = [
+            (event.event_id, event.timestamp, event.event_type.value, event.actor_id,
+             event.result.value, event.request_id, json.dumps(event.to_dict(), sort_keys=True, default=str))
+            for event in events
+        ]
+        self.database.run(lambda db: db.executemany(
             "INSERT OR IGNORE INTO audit_events(event_id,occurred_at,event_type,actor_id,result,request_id,event_json) "
             "VALUES(?,?,?,?,?,?,?)",
-            (event.event_id, event.timestamp, event.event_type.value, event.actor_id,
-             event.result.value, event.request_id, encoded),
+            rows,
         ))
 
     def close(self) -> None:
