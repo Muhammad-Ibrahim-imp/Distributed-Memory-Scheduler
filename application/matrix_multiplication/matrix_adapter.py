@@ -33,7 +33,7 @@ from compute import ComputeAPIClient, ComputeTask, TaskStatus
 
 class MatrixMultiplicationAdapter(ApplicationAdapter):
     def __init__(self, dsm_api: DSMAPI, block_size: int = 512, compute_api: ComputeAPIClient | None = None,
-                 io_concurrency: int = 1, rolling_upload: bool = False):
+                 io_concurrency: int = 1, rolling_upload: bool = False, fused_upload: bool = False):
         super().__init__(dsm_api)
         if not isinstance(block_size, int) or block_size <= 0:
             raise ValueError("block_size must be a positive int")
@@ -45,6 +45,9 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
             raise ValueError("rolling_upload must be a bool")
         self.io_concurrency = io_concurrency
         self.rolling_upload = rolling_upload
+        if fused_upload and (rolling_upload or io_concurrency != 1 or not callable(getattr(dsm_api, "put", None))):
+            raise ValueError("fused_upload requires serial uploads and a DSM client with put()")
+        self.fused_upload = fused_upload
         self.timings: dict[str, float] = {"chunking": 0.0, "processing": 0.0, "aggregation": 0.0}
 
     # -- helpers --------------------------------------------------------------
@@ -134,14 +137,19 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
                 block = np.ascontiguousarray(matrix[r0:r0 + bs, c0:c0 + bs], dtype=dtype)
                 payload = block.tobytes()
                 chunking += perf_counter() - t0
-                oid = await self.dsm.alloc(len(payload))
+                if self.fused_upload:
+                    oid = await self.dsm.put(payload, seal=self.compute_api is not None)
+                else:
+                    oid = await self.dsm.alloc(len(payload))
                 meta = {"matrix": name, "row": i, "col": j, "r0": r0, "c0": c0,
                         "shape": tuple(block.shape), "dtype": block.dtype.name,
                         "matrix_shape": (rows, cols)}
                 workload.object_ids.append(oid)
                 workload.layout[oid] = meta
-                batch.append((oid, payload))
-            await asyncio.gather(*(write_tile(oid, payload) for oid, payload in batch))
+                if not self.fused_upload:
+                    batch.append((oid, payload))
+            if batch:
+                await asyncio.gather(*(write_tile(oid, payload) for oid, payload in batch))
         return chunking
 
     @staticmethod
