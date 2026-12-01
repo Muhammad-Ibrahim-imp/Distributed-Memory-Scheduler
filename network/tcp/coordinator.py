@@ -525,6 +525,14 @@ class CoordinatorServer:
         if entry is None or entry["owner"] != env.identity:
             await self._send_error(conn, env, "OBJECT_NOT_FOUND", "unknown compute task")
             return
+        if request.wait_ms and not entry.get("status_waiting"):
+            future = entry["future"]
+            if not future.done():
+                entry["status_waiting"] = True
+                try:
+                    await asyncio.wait((future,), timeout=min(request.wait_ms, 5000) / 1000)
+                finally:
+                    entry.pop("status_waiting", None)
         await self._send_compute_response(conn, request.request_id, request.task_id,
                                           entry["status"], entry["result"], entry["node_id"])
 

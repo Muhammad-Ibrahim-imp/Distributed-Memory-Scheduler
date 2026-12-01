@@ -103,7 +103,11 @@ message ComputeSubmit {
   bool direct_local_reads = 10;
 }
 message ComputeCancel { string request_id = 1; string task_id = 2; }
-message ComputeStatusRequest { string request_id = 1; string task_id = 2; }
+message ComputeStatusRequest {
+  string request_id = 1;
+  string task_id = 2;
+  uint32 wait_ms = 3;
+}
 message ComputeWorkerRequest {
   string request_id = 1;
   string task_id = 2;
