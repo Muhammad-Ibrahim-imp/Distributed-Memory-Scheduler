@@ -20,6 +20,27 @@ def test_put_then_get():
     assert record.state == ObjectState.ALLOCATED
 
 
+def test_sharded_index_preserves_directory_order_and_generation_semantics():
+    d = Directory(coordinator_generation="generation-1", index_shards=8)
+    d.put(make_record("obj1", "nodeA"))
+    d.put(make_record("obj2", "nodeA"))
+    d.put(make_record("obj3", "nodeB"))
+    assert d.mark_node_state("nodeA", ObjectState.REVOKED) == ["obj1", "obj2"]
+    assert d.bump_version("obj2") == 1
+    assert d.get("obj2").version == 1
+    assert d.activate_generation("generation-2") == ["obj1", "obj2", "obj3"]
+    assert d.get("obj1") is None
+    assert d.get_lock("obj1") is None
+    d.put(make_record("obj4"))
+    assert d.get("obj4").coordinator_generation == "generation-2"
+
+
+@pytest.mark.parametrize("shards", [0, -1, True, 1.5])
+def test_invalid_index_shard_count_rejected(shards):
+    with pytest.raises(ValueError, match="index_shards"):
+        Directory(index_shards=shards)
+
+
 def test_get_unknown_returns_none():
     d = Directory()
     assert d.get("missing") is None                # unknown id gives None, Object Manager raises
