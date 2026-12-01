@@ -11,6 +11,7 @@ from common.types.errors import DSMError
 from network.security.tls import client_context
 from network.tcp.connection import Connection
 from network.tcp.errors import error_to_code
+from common.transfer_diagnostics import log_transfer, request_fields
 from compute.task import ComputeResult, ComputeTask, TaskStatus
 from compute.transport import CoordinatorDSMProxy
 
@@ -60,16 +61,24 @@ class NodeService:
                 print(f"[node] authentication permanently rejected: {exc}")
                 break
             except (ConnectionError, OSError) as exc:
+                log_transfer("node_connection_failure", node_id=self.identity or self.label,
+                             heartbeat_state="disconnected", error=type(exc).__name__)
                 print(f"[node] disconnected: {exc}; retry in 3s")
             await asyncio.sleep(3)
 
     async def _connect_and_serve(self):
+        connect_started = time.perf_counter()
         reader, writer = await asyncio.open_connection(
             self.host, self.port,
             ssl=client_context(self.client_cert, self.client_key),
             server_hostname=self.server_hostname,
         )
+        log_transfer("tls_connect_complete", role="resource_node",
+                     node_id=self.identity or self.label,
+                     endpoint=f"{self.host}:{self.port}", server_name=self.server_hostname,
+                     tls=True, tls_handshake_ms=(time.perf_counter() - connect_started) * 1000)
         conn = Connection(reader, writer)
+        conn.diagnostic_node_id = self.label
         conn.set_handler(self._handle)
         conn.start()
         self.connection = conn
@@ -193,6 +202,9 @@ class NodeService:
             return
         req = getattr(env, field)
         rid = req.request_id
+        fields = request_fields(env)
+        fields["node_id"] = self.identity or self.label
+        handler_started = time.perf_counter()
         if (not env.coordinator_generation or
                 env.coordinator_generation != self.coordinator_generation):
             resp = self._error(rid, ConnectionError("obsolete coordinator generation"))
@@ -200,6 +212,8 @@ class NodeService:
             return
         ctx = self._ctx(rid)
         print(f"[node {self.label}] {field} {req.object_id}")
+        log_transfer("node_request_received", **fields,
+                     request_received_at=time.time())
         resp = dsm_pb2.Envelope()
         try:
             if field == "alloc":
@@ -222,7 +236,11 @@ class NodeService:
                 resp.free_response.request_id = rid
         except Exception as exc:
             resp = self._error(rid, exc)
+        log_transfer("node_operation_completed", **fields,
+                     operation_ms=(time.perf_counter() - handler_started) * 1000)
         await self.connection.send(resp)
+        log_transfer("node_response_sent", **fields,
+                     total_ms=(time.perf_counter() - handler_started) * 1000)
 
     async def _handle_compute(self, env: dsm_pb2.Envelope):
         request = env.compute_worker
@@ -305,6 +323,8 @@ class NodeService:
                     env.node_stats.compute_memory_bytes = self.compute_worker.max_working_memory_bytes
                 await self.connection.send(env)
             except Exception as exc:
+                log_transfer("heartbeat_failure", node_id=self.identity or self.label,
+                             heartbeat_state="send_failed", error=type(exc).__name__)
                 print(f"[node] heartbeat error: {exc}")
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=self.heartbeat_interval)

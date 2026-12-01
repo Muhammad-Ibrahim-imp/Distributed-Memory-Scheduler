@@ -46,7 +46,15 @@ message Register { string request_id = 1; string enrollment_secret = 2; string r
 message RegisterResponse { string request_id = 1; string identity = 2; string credential = 3; }
 message Refresh { string request_id = 1; string identity = 2; string credential = 3; string enrollment_secret = 4; string coordinator_generation = 5; }
 message RefreshResponse { string request_id = 1; string token = 2; string credential = 3; }
-message AllocateRequest { string request_id = 1; string object_id = 2; uint64 size = 3; string owner_identity = 4; }
+message AllocateRequest {
+  string request_id = 1;
+  string object_id = 2;
+  uint64 size = 3;
+  string owner_identity = 4;
+  // Diagnostic-only node constraint. The coordinator must explicitly enable it;
+  // normal scheduler trust, capacity, quota, and authorization checks still apply.
+  string diagnostic_node_id = 5;
+}
 message AllocateResponse { string request_id = 1; string object_id = 2; }
 message ReadRequest { string request_id = 1; string object_id = 2; string owner_identity = 3; }
 message ReadResponse { string request_id = 1; bytes data = 2; }

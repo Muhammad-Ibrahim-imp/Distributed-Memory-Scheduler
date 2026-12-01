@@ -3,7 +3,7 @@ from application.framework.base import (
     ALLOCATION, TRANSFER, BaseAdapter, PhaseTimings, TimedWorkload,
 )
 from application.framework.config import AdapterConfig
-from common.types.errors import DSMError, OutOfCapacityError
+from common.types.errors import DSMError, ObjectNotFoundError, OutOfCapacityError
 
 
 class Dummy(BaseAdapter):
@@ -56,6 +56,28 @@ async def test_cleanup_is_idempotent_and_reports_failures(dsm):
     failures = await a.cleanup(w)
     assert len(failures) == 1
     assert await a.cleanup(w) == [] and dsm.live_ids == set()
+
+
+async def test_cleanup_retries_after_node_reconnects(dsm, monkeypatch):
+    a = Dummy(dsm)
+    w = await a.prepare([b"x"])
+    free = dsm.free
+    attempts = 0
+
+    async def disconnect_once(object_id):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise ObjectNotFoundError("node abc is not connected")
+        await free(object_id)
+
+    async def no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr(dsm, "free", disconnect_once)
+    monkeypatch.setattr("common.interfaces.application_adapter.asyncio.sleep", no_wait)
+    assert await a.cleanup(w) == []
+    assert attempts == 2 and dsm.live_ids == set()
 
 
 async def test_phases_are_timed_separately(dsm):

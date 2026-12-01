@@ -7,3 +7,4 @@ class RequestContext:
     # None is reserved for trusted in-process callers; network boundaries must
     # supply and validate an explicit active generation.
     coordinator_generation: str | None = None
+    parent_request_id: str | None = None

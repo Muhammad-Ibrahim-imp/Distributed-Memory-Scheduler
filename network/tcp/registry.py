@@ -13,6 +13,7 @@ class NodeEntry:
     last_stats: dsm_pb2.NodeStatsReport | None = None
     rtt_ms: float = 0.0
     bandwidth_mbps: float = 100.0
+    last_heartbeat: float | None = None
 
 
 class NodeRegistry:
@@ -25,7 +26,11 @@ class NodeRegistry:
     def register(self, node_id: str, connection: Connection) -> None:
         was_known = node_id in self._ever_seen
         self._ever_seen.add(node_id)
-        self._nodes[node_id] = NodeEntry(node_id=node_id, connection=connection, last_seen=time.time())
+        now = time.time()
+        self._nodes[node_id] = NodeEntry(
+            node_id=node_id, connection=connection, last_seen=now,
+            last_heartbeat=now,
+        )
         if was_known:
             for cb in self._listeners_up:
                 cb(node_id)
@@ -49,7 +54,7 @@ class NodeRegistry:
         entry = self._nodes.get(node_id)
         if entry is not None:
             entry.last_stats = stats
-            entry.last_seen = time.time()
+            entry.last_seen = entry.last_heartbeat = time.time()
 
     def set_bandwidth(self, node_id: str, bandwidth_mbps: float) -> None:
         entry = self._nodes.get(node_id)

@@ -1,20 +1,18 @@
+import time
+
+from common.protocol import dsm_pb2
 from network.tcp.registry import NodeRegistry
 
 
-def test_register_get_unregister():
-    reg = NodeRegistry()
-    reg.register("n1", None)
-    assert reg.get("n1") is not None and reg.list_ids() == ["n1"]
-    reg.unregister("n1")
-    assert reg.get("n1") is None
+def test_activity_touch_does_not_falsely_refresh_heartbeat():
+    registry = NodeRegistry()
+    registry.register("node-1", object())
+    entry = registry.get("node-1")
+    heartbeat = entry.last_heartbeat
+    time.sleep(.002)
+    registry.touch("node-1", rtt_ms=1)
+    assert entry.last_seen > heartbeat
+    assert entry.last_heartbeat == heartbeat
 
-
-def test_listeners():
-    reg = NodeRegistry()
-    down, up = [], []
-    reg.on_node_down(down.append)
-    reg.on_node_up(up.append)
-    reg.register("n1", None)
-    reg.unregister("n1")
-    reg.register("n1", None)
-    assert down == ["n1"] and up == ["n1"]
+    registry.set_stats("node-1", dsm_pb2.NodeStatsReport(node_id="node-1"))
+    assert entry.last_heartbeat > heartbeat

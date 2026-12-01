@@ -14,6 +14,7 @@ from common.types.generation import CoordinatorGeneration
 from common.types.security import EventType, Result, Severity, TrustState
 from network.tcp.connection import Connection, DEFAULT_TIMEOUT
 from network.tcp.registry import NodeRegistry
+from common.transfer_diagnostics import log_transfer, request_fields
 from network.security.rate_limit import RateLimiter
 from network.security.replay import ReplayGuard
 from network.tcp.errors import error_to_code
@@ -97,6 +98,8 @@ class CoordinatorServer:
         # Extract IP for pre-auth rate limiting
         peer = writer.get_extra_info('peername')
         peer_ip = peer[0] if peer else "unknown"
+        log_transfer("tls_accept_complete", role="coordinator", peer_ip=peer_ip,
+                     tls=writer.get_extra_info("ssl_object") is not None)
 
         # Extract cert fingerprint for M5
         fingerprint = ""
@@ -109,6 +112,8 @@ class CoordinatorServer:
         async def on_disconnect():
             for identity, active_conn in list(self._connections.items()):
                 if active_conn is conn:
+                    log_transfer("node_connection_closed", node_id=identity,
+                                 heartbeat_state="disconnected")
                     self._connections.pop(identity, None)
                     self.registry.unregister(identity)
                     break
@@ -157,6 +162,7 @@ class CoordinatorServer:
             await self._send_error(conn, env, "AUTH_REJECTED", "identity revoked")
             return
 
+        auth_started = time.perf_counter()
         try:
             claims = self.auth_service.validate(env.token, claimed_identity=env.identity)
             env.identity = claims.identity
@@ -171,6 +177,9 @@ class CoordinatorServer:
             await self._audit("auth_failure", env, "rejected")
             await self._send_error(conn, env, "AUTH_REJECTED", "auth rejected")
             return
+        log_transfer("coordinator_auth_completed", **request_fields(env),
+                     client_identity=env.identity,
+                     auth_ms=(time.perf_counter() - auth_started) * 1000)
 
         r = self.replay.check(env.identity, env.nonce, env.timestamp)
         if not r.ok:
@@ -183,7 +192,12 @@ class CoordinatorServer:
         limiter = (self.compute_rate_limit if field in (
             "compute_submit", "compute_status", "compute_cancel", "compute_object_access"
         ) else self.rate_limit)
-        if not limiter.check(env.identity):
+        rate_started = time.perf_counter()
+        allowed = limiter.check(env.identity)
+        log_transfer("coordinator_rate_limit_check", **request_fields(env),
+                     client_identity=env.identity, allowed=allowed,
+                     rate_limit_ms=(time.perf_counter() - rate_started) * 1000)
+        if not allowed:
             await self._audit("rate_limit_violation", env, "rejected")
             await self._send_error(conn, env, "RATE_LIMITED", "rate limited")
             return
@@ -246,6 +260,9 @@ class CoordinatorServer:
             await conn.send(response)
             return
         dsm = self.runtime.bind(env.identity)
+        set_parent_request_id = getattr(dsm, "set_parent_request_id", None)
+        if callable(set_parent_request_id):
+            set_parent_request_id(rid)
         try:
             if field == "put":
                 request = env.put
@@ -264,7 +281,16 @@ class CoordinatorServer:
                 resp.put_response.request_id = rid
                 resp.put_response.object_id = obj_id
             elif field == "alloc":
-                obj_id = await dsm.alloc(env.alloc.size)
+                diagnostic_node_id = env.alloc.diagnostic_node_id
+                if diagnostic_node_id and os.environ.get("DSM_ENABLE_TARGETED_ALLOCATIONS") != "1":
+                    raise ValueError("diagnostic node targeting is disabled on this coordinator")
+                if diagnostic_node_id:
+                    diagnostic_alloc = getattr(dsm, "alloc_diagnostic_on_node", None)
+                    if not callable(diagnostic_alloc):
+                        raise ValueError("diagnostic node targeting is not supported")
+                    obj_id = await diagnostic_alloc(env.alloc.size, diagnostic_node_id)
+                else:
+                    obj_id = await dsm.alloc(env.alloc.size)
                 resp = dsm_pb2.Envelope()
                 resp.alloc_response.request_id = rid
                 resp.alloc_response.object_id = obj_id
@@ -376,10 +402,13 @@ class CoordinatorServer:
                     node_entry = self.registry.get(candidate_id)
                     reasons = []
                     stats = node_entry.last_stats if node_entry is not None else None
-                    age = time.time() - node_entry.last_seen if node_entry is not None else None
+                    heartbeat_at = node_entry.last_heartbeat if node_entry is not None else None
+                    age = time.time() - heartbeat_at if heartbeat_at is not None else None
                     if node_entry is None:
                         reasons.append("not registered")
                     elif stats is None:
+                        reasons.append("no heartbeat received")
+                    elif age is None:
                         reasons.append("no heartbeat received")
                     elif age > 15.0:
                         reasons.append(f"heartbeat stale ({age:.1f}s old)")
@@ -419,7 +448,10 @@ class CoordinatorServer:
                     stats = node_entry.last_stats if node_entry is not None else None
                     snapshot.append({
                         "node_id": candidate_id,
-                        "stats_fresh": bool(node_entry and stats and time.time() - node_entry.last_seen <= 15.0),
+                        "stats_fresh": bool(
+                            node_entry and stats and node_entry.last_heartbeat
+                            and time.time() - node_entry.last_heartbeat <= 15.0
+                        ),
                         "operations": list(stats.compute_operations) if stats else [],
                         "slots": int(stats.compute_slots) if stats else 0,
                         "active": self._compute_active.get(candidate_id, 0),
@@ -801,6 +833,7 @@ class CoordinatorServer:
             return
         # Use IP for pre-auth events, identity for post-auth events
         actor = actor_id if actor_id else (env.identity or "-")
+        audit_started = time.perf_counter()
         try:
             args = (EventType(event_type_name), actor, Severity.WARNING, Result(result), self._rid_of(env) or "-")
             if os.environ.get("DSM_BATCH_AUDIT") == "1":
@@ -809,6 +842,10 @@ class CoordinatorServer:
                 self.audit.log_security_event(*args, **extra)
         except Exception:
             pass
+        finally:
+            log_transfer("audit_write", **request_fields(env),
+                         audit_event=event_type_name,
+                         audit_ms=(time.perf_counter() - audit_started) * 1000)
 
 
 class NodeRouter:
@@ -818,8 +855,37 @@ class NodeRouter:
     async def send(self, node_id: str, envelope: dsm_pb2.Envelope, timeout: float = DEFAULT_TIMEOUT):
         entry = self.registry.get(node_id)
         if entry is None:
+            log_transfer("route_failure", **request_fields(envelope), node_id=node_id,
+                         error="node_not_connected", timeout_seconds=timeout,
+                         heartbeat_state="disconnected")
             raise ObjectNotFoundError(f"node {node_id} not connected")
+        entry.connection.diagnostic_node_id = node_id
+        heartbeat_age = (max(0.0, time.time() - entry.last_heartbeat)
+                         if entry.last_heartbeat is not None else None)
         t0 = time.perf_counter()
-        resp = await entry.connection.call(envelope, timeout)
+        log_transfer("route_started", **request_fields(envelope), node_id=node_id,
+                     timeout_seconds=timeout, heartbeat_age_seconds=heartbeat_age,
+                     heartbeat_state=("missing" if heartbeat_age is None else
+                                      "fresh" if heartbeat_age <= 15 else "stale"))
+        try:
+            resp = await entry.connection.call(envelope, timeout)
+        except BaseException as exc:
+            heartbeat_age = (max(0.0, time.time() - entry.last_heartbeat)
+                             if entry.last_heartbeat is not None else None)
+            log_transfer("route_failed", **request_fields(envelope), node_id=node_id,
+                         timeout_seconds=timeout,
+                         heartbeat_age_seconds=heartbeat_age,
+                         last_heartbeat_at=entry.last_heartbeat,
+                         connection_state="connected" if self.registry.get(node_id) else "disconnected",
+                         heartbeat_state=("missing" if heartbeat_age is None else
+                                          "fresh" if heartbeat_age <= 15 else "stale"),
+                         error=type(exc).__name__, elapsed_ms=(time.perf_counter() - t0) * 1000)
+            raise
         self.registry.touch(node_id, rtt_ms=(time.perf_counter() - t0) * 1000.0)
+        log_transfer("route_completed", **request_fields(envelope), node_id=node_id,
+                     elapsed_ms=(time.perf_counter() - t0) * 1000,
+                     heartbeat_age_seconds=(max(0.0, time.time() - entry.last_heartbeat)
+                                             if entry.last_heartbeat is not None else None),
+                     heartbeat_state=("missing" if entry.last_heartbeat is None else
+                                      "fresh" if time.time() - entry.last_heartbeat <= 15 else "stale"))
         return resp

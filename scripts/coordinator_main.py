@@ -127,6 +127,7 @@ async def main():
         node_client=node_client,
         scheduler=scheduler,
         security=sec_wrapper,
+        node_timeout=float(os.environ.get("DSM_NODE_OPERATION_TIMEOUT", "60")),
         coordinator_generation=generation.value,
     )
     # B1's transport must unregister a node on confirmed connection loss;

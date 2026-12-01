@@ -173,8 +173,10 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         try:
             chunking = await self._store_blocks(a, "A", workload)
             chunking += await self._store_blocks(b, "B", workload)
-        except BaseException:
-            await self.cleanup(workload)
+        except BaseException as exc:
+            failures = await self.cleanup(workload)
+            if failures and hasattr(exc, "add_note"):
+                exc.add_note(f"DSM cleanup failed for {len(failures)} object(s): {failures}")
             raise
         self.timings["chunking"] = chunking
         return workload
@@ -201,8 +203,10 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         try:
             await self._store_blocks(a, "A", workload, dtype)
             await self._store_blocks(b, "B", workload, dtype)
-        except BaseException:
-            await self.cleanup(workload)
+        except BaseException as exc:
+            failures = await self.cleanup(workload)
+            if failures and hasattr(exc, "add_note"):
+                exc.add_note(f"DSM cleanup failed for {len(failures)} object(s): {failures}")
             raise
         finally:
             del a, b
@@ -231,8 +235,10 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         try:
             await self._store_blocks(a, "A", workload, dtype)
             await self._store_blocks(b, "B", workload, dtype)
-        except Exception:
-            await self.cleanup(workload)
+        except Exception as exc:
+            failures = await self.cleanup(workload)
+            if failures and hasattr(exc, "add_note"):
+                exc.add_note(f"DSM cleanup failed for {len(failures)} object(s): {failures}")
             raise
         self.timings["chunking"] = perf_counter() - started
         return workload

@@ -1,20 +1,18 @@
 import asyncio
 import time
 
-from common.protocol import dsm_pb2
 from network.tcp.registry import NodeRegistry
+from common.transfer_diagnostics import log_transfer
 
-PROBE_SIZE = 256 * 1024
 PROBE_INTERVAL = 30.0
 
 
 class BandwidthProbe:
-    def __init__(self, registry: NodeRegistry, probe_size: int = PROBE_SIZE,
-                 interval: float = PROBE_INTERVAL):
+    def __init__(self, registry: NodeRegistry, interval: float = PROBE_INTERVAL):
         self.registry = registry
-        self.probe_size = probe_size
         self.interval = interval
         self._stop = asyncio.Event()
+        self._samples: dict[str, tuple[float, int, int]] = {}
 
     async def run(self) -> None:
         while not self._stop.is_set():
@@ -32,24 +30,24 @@ class BandwidthProbe:
         entry = self.registry.get(node_id)
         if entry is None:
             return
-        env = dsm_pb2.Envelope()
-        env.protocol_version = 1
-        env.identity = "probe"
-        env.timestamp = time.time()
-        env.write.request_id = f"probe-{time.time_ns()}"
-        env.write.object_id = f"probe-{node_id}"
-        env.write.owner_identity = "probe"
-        env.write.data = b"\x00" * self.probe_size
-        t0 = time.perf_counter()
-        try:
-            await entry.connection.call(env, timeout=5.0)
-        except Exception:
+        stats = entry.connection.stats()
+        now = time.monotonic()
+        sent = int(stats["wire_bytes_sent"])
+        received = int(stats["wire_bytes_received"])
+        previous = self._samples.get(node_id)
+        self._samples[node_id] = (now, sent, received)
+        if previous is None:
             return
-        elapsed = time.perf_counter() - t0
-        if elapsed <= 0:
+        prior_time, prior_sent, prior_received = previous
+        elapsed = now - prior_time
+        transferred = (sent - prior_sent) + (received - prior_received)
+        if elapsed <= 0 or transferred <= 0:
             return
-        mbps = (self.probe_size * 8) / elapsed / 1e6
+        mbps = transferred * 8 / elapsed / 1_000_000
         self.registry.set_bandwidth(node_id, mbps)
+        log_transfer("bandwidth_observed", node_id=node_id,
+                     measured_mbps=mbps, sample_bytes=transferred,
+                     interval_seconds=elapsed)
 
     def stop(self) -> None:
         self._stop.set()

@@ -42,6 +42,7 @@ from common.types.errors import (
     QuotaExceededError,
     InvalidRequestError,
 )
+from common.transfer_diagnostics import log_transfer
 from common.types.placement import PlacementDecision
 from common.types.security import TrustState
 from dsm.cache import ObjectCache
@@ -173,11 +174,27 @@ class ObjectManager:
         if generation != self.coordinator_generation:
             raise ObjectNotFoundError(object_id)
 
-    async def _call_node(self, coro: Awaitable[_NodeResult]) -> _NodeResult:
+    async def _call_node(
+        self, coro: Awaitable[_NodeResult], *, request_id: str = "",
+        object_id: str = "", node_id: str = "", operation: str = "node_operation",
+        payload_bytes: int = 0, parent_request_id: str | None = None,
+    ) -> _NodeResult:
         """Run a node operation with a deadline and normalize timeout errors."""
+        started = time.perf_counter()
+        fields = {"request_id": request_id, "object_id": object_id,
+                  "node_id": node_id, "operation": operation,
+                  "payload_bytes": payload_bytes,
+                  "parent_request_id": parent_request_id,
+                  "configured_timeout_seconds": self.node_timeout}
+        log_transfer("object_manager_started", **fields)
         try:
-            return await asyncio.wait_for(coro, timeout=self.node_timeout)
+            result = await asyncio.wait_for(coro, timeout=self.node_timeout)
+            log_transfer("object_manager_completed", **fields,
+                         total_ms=(time.perf_counter() - started) * 1000)
+            return result
         except asyncio.TimeoutError as exc:
+            log_transfer("object_manager_timeout", **fields,
+                         total_ms=(time.perf_counter() - started) * 1000)
             raise DSMTimeoutError("Node operation timed out.") from exc
 
     def handle_node_trust_state_changed(
@@ -219,6 +236,7 @@ class ObjectManager:
         ctx: RequestContext,
         owner_identity: str,
         size: int,
+        diagnostic_node_id: str | None = None,
     ) -> str:
         """Allocate an object and return its generation-qualified UUID4."""
         ctx = self._generation_context(ctx)
@@ -236,16 +254,20 @@ class ObjectManager:
 
         while allocation_attempts < self.config.MAX_ALLOC_ATTEMPTS:
             try:
-                decision = self.scheduler.select_node_from_state(
-                    object_id=object_id,
-                    object_size=size,
-                    excluded_node_ids=attempted_node_ids,
-                )
+                selection = {
+                    "object_id": object_id,
+                    "object_size": size,
+                    "excluded_node_ids": attempted_node_ids,
+                }
+                if diagnostic_node_id:
+                    selection["included_node_ids"] = {diagnostic_node_id}
+                decision = self.scheduler.select_node_from_state(**selection)
             except RuntimeError as exc:
                 if last_error is not None:
                     raise last_error
                 if (("No nodes available for placement" in str(exc)
                      or "candidate_rejections=" in str(exc))
+                        and not diagnostic_node_id
                         and time.monotonic() < heartbeat_deadline):
                     await asyncio.sleep(0.05)
                     continue
@@ -262,7 +284,9 @@ class ObjectManager:
                         object_id,
                         owner_identity,
                         size,
-                    )
+                    ), request_id=ctx.request_id, object_id=object_id,
+                    node_id=decision.node_id, operation="alloc", payload_bytes=size,
+                    parent_request_id=ctx.parent_request_id,
                 )
             except (OutOfCapacityError, QuotaExceededError) as exc:
                 attempted_node_ids.add(decision.node_id)
@@ -275,7 +299,9 @@ class ObjectManager:
                         decision.node_id,
                         object_id,
                         owner_identity,
-                    )
+                    ), request_id=ctx.request_id, object_id=object_id,
+                    node_id=decision.node_id, operation="cleanup_free",
+                    parent_request_id=ctx.parent_request_id,
                 )
                 attempted_node_ids.add(decision.node_id)
                 last_error = exc
@@ -328,9 +354,12 @@ class ObjectManager:
                 return
             if record.state is not ObjectState.ALLOCATED:
                 raise ObjectUnavailableError("object cannot be sealed in its current state")
-            await self._call_node(self.node_client.seal(
-                ctx, record.node_id, object_id, owner_identity
-            ))
+            await self._call_node(
+                self.node_client.seal(ctx, record.node_id, object_id, owner_identity),
+                request_id=ctx.request_id, object_id=object_id,
+                node_id=record.node_id, operation="seal",
+                parent_request_id=ctx.parent_request_id,
+            )
             record.sealed = True
 
     async def pin_readonly(self, owner_identity: str, object_id: str) -> tuple[ObjectRecord, int]:
@@ -400,7 +429,9 @@ class ObjectManager:
                 object_id,
                 version_before,
                 generation,
-            )
+            ), request_id=ctx.request_id, object_id=object_id,
+            node_id=record.node_id, operation="read", payload_bytes=record.size,
+            parent_request_id=ctx.parent_request_id,
         )
 
     async def _read_and_cache(
@@ -486,7 +517,9 @@ class ObjectManager:
                         object_id,
                         record.owner_identity,
                         bytes(data),
-                    )
+                    ), request_id=ctx.request_id, object_id=object_id,
+                    node_id=record.node_id, operation="write", payload_bytes=len(data),
+                    parent_request_id=ctx.parent_request_id,
                 )
                 if generation != self.coordinator_generation:
                     raise ObjectUnavailableError(
@@ -548,7 +581,9 @@ class ObjectManager:
                         record.node_id,
                         object_id,
                         record.owner_identity,
-                    )
+                    ), request_id=ctx.request_id, object_id=object_id,
+                    node_id=record.node_id, operation="free",
+                    parent_request_id=ctx.parent_request_id,
                 )
             except BaseException:
                 if self.cache is not None:

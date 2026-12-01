@@ -31,6 +31,7 @@ from common.types.resource import ResourceStats
 from common.types.context import RequestContext
 from typing import Callable
 from common.types.security import SecurityEvent
+from common.transfer_diagnostics import log_transfer
 
 logger = logging.getLogger(__name__)
 
@@ -205,11 +206,19 @@ class MemoryNode:
         async with self._lock_for(object_id):
             if meta.sealed:
                 raise InvalidRequestError("sealed object is immutable")
+            storage_started = time.perf_counter()
             if self.storage.has(object_id):
                 self._wipe(ctx, object_id, owner_identity,
                            self.storage.delete(object_id))
             self.storage.put(object_id, data)
+            storage_ms = (time.perf_counter() - storage_started) * 1000
+            integrity_started = time.perf_counter()
             self.metadata.set_sha256(object_id, compute_sha256(data))
+            log_transfer("node_write_stages", request_id=ctx.request_id,
+                         object_id=object_id, node_id=self.node_id, operation="write",
+                         payload_bytes=len(data), storage_ms=storage_ms,
+                         integrity_sha256_ms=(time.perf_counter() - integrity_started) * 1000,
+                         total_ms=(time.perf_counter() - storage_started) * 1000)
 
     async def seal(self, ctx: RequestContext, object_id: str,
                    owner_identity: str) -> None:
@@ -238,8 +247,17 @@ class MemoryNode:
         if meta.sha256 is None:
             raise IntegrityError("sealed object has no integrity digest")
         async with self._lock_for(object_id):
+            storage_started = time.perf_counter()
             data = self.storage.get(object_id)
-            if not verify_integrity(data, meta.sha256):
+            storage_ms = (time.perf_counter() - storage_started) * 1000
+            integrity_started = time.perf_counter()
+            verified = verify_integrity(data, meta.sha256)
+            integrity_ms = (time.perf_counter() - integrity_started) * 1000
+            log_transfer("node_read_stages", request_id=ctx.request_id,
+                         object_id=object_id, node_id=self.node_id, operation="read",
+                         payload_bytes=len(data), storage_ms=storage_ms,
+                         integrity_sha256_ms=integrity_ms)
+            if not verified:
                 self._report(self.audit.report_integrity_failed, object_id, ctx.request_id)
                 raise IntegrityError("integrity check failed")
             return data

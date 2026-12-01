@@ -9,6 +9,7 @@ from common.types.errors import RateLimitedError, TokenExpiredError
 from network.security.tls import client_context
 from network.tcp.connection import Connection
 from network.tcp.errors import code_to_error
+from common.transfer_diagnostics import log_transfer, request_fields
 
 
 class RemoteDSMAPI:
@@ -41,9 +42,13 @@ class RemoteDSMAPI:
         self._request_last = 0.0
 
     async def connect(self):
+        started = time.perf_counter()
         reader, writer = await asyncio.open_connection(
             self.host, self.port, ssl=client_context(), server_hostname=self.server_hostname
         )
+        log_transfer("tls_connect_complete", role="client", endpoint=f"{self.host}:{self.port}",
+                     server_name=self.server_hostname, tls=True,
+                     tls_handshake_ms=(time.perf_counter() - started) * 1000)
         self.connection = Connection(reader, writer)
         self.connection.set_handler(self._handle_notification)
         self.connection.start()
@@ -121,6 +126,7 @@ class RemoteDSMAPI:
             self.coordinator_generation = resp.coordinator_generation
 
     async def _call(self, env):
+        pace_started = time.perf_counter()
         for attempt in range(8):
             # Concurrent callers may have refreshed while this envelope waited.
             env.token = self.token or ""
@@ -144,6 +150,10 @@ class RemoteDSMAPI:
                         await asyncio.sleep((1 - self._request_tokens) / self._request_rate)
             # A refresh may have completed while this call waited for pacing.
             env.token = self.token or ""
+            log_transfer("client_request_paced", **request_fields(env),
+                         client_identity=self.identity or "",
+                         pace_wait_ms=(time.perf_counter() - pace_started) * 1000,
+                         retry=attempt)
             resp = await self.connection.call(env)
             if resp.WhichOneof("payload") != "error":
                 return resp
@@ -160,10 +170,12 @@ class RemoteDSMAPI:
             env.timestamp = time.time()
         raise RateLimitedError("request retry budget exhausted")
 
-    async def alloc(self, size: int) -> str:
+    async def alloc(self, size: int, diagnostic_node_id: str | None = None) -> str:
         env = self._env()
         env.alloc.request_id = self._rid()
         env.alloc.size = size
+        if diagnostic_node_id:
+            env.alloc.diagnostic_node_id = diagnostic_node_id
         return (await self._call(env)).alloc_response.object_id
 
     async def put(self, data: bytes, *, seal: bool = False) -> str:

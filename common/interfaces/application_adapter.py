@@ -76,11 +76,18 @@ class ApplicationAdapter(ABC):
                     continue
                 seen.add(oid)
         async def release(oid: str):
-            try:
-                await self.dsm.free(oid)
-                return None
-            except DSMError as exc:
-                return oid, exc
+            for attempt in range(5):
+                try:
+                    await self.dsm.free(oid)
+                    return None
+                except DSMError as exc:
+                    # A timed-out node RPC closes that stream. The resource
+                    # process reconnects shortly afterward; retry cleanup so
+                    # partially uploaded objects do not remain allocated.
+                    reconnecting = "not connected" in str(exc).lower()
+                    if attempt == 4 or not (exc.retryable or reconnecting):
+                        return oid, exc
+                    await asyncio.sleep(1)
         # Bound outstanding cleanup RPCs so large workloads do not flood DSM.
         for start in range(0, len(seen), 8):
             batch = list(seen)[start:start + 8]

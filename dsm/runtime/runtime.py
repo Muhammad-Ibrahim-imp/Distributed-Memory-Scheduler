@@ -84,18 +84,25 @@ class Runtime:
 class DSMHandle(DSMAPI):
     """Frozen DSMAPI implementation bound to a single client identity."""
 
-    def __init__(self, object_manager: ObjectManager, identity: str) -> None:
+    def __init__(self, object_manager: ObjectManager, identity: str,
+                 parent_request_id: str | None = None) -> None:
         """Create a handle for one authenticated identity."""
         self._object_manager = object_manager
         self._identity = identity
+        self._parent_request_id = parent_request_id
 
     def _context(self) -> RequestContext:
         """Create a fresh request context while preserving the bound identity."""
         return RequestContext(
             identity=self._identity,
             request_id=str(uuid4()),
+            parent_request_id=self._parent_request_id,
             coordinator_generation=self._object_manager.coordinator_generation,
         )
+
+    def set_parent_request_id(self, request_id: str) -> None:
+        """Attach a network request correlation id to this per-request handle."""
+        self._parent_request_id = request_id
 
     async def alloc(self, size: int) -> str:
         """Allocate an object for this handle's identity."""
@@ -103,6 +110,12 @@ class DSMHandle(DSMAPI):
             self._context(),
             self._identity,
             size,
+        )
+
+    async def alloc_diagnostic_on_node(self, size: int, node_id: str) -> str:
+        """Diagnostic-only placement constraint; normal scheduler checks remain active."""
+        return await self._object_manager.alloc(
+            self._context(), self._identity, size, diagnostic_node_id=node_id,
         )
 
     async def read(self, object_id: str) -> bytes:

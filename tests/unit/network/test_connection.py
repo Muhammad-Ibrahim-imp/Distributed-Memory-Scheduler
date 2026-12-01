@@ -60,6 +60,33 @@ async def test_timeout():
     await client.close(); await server.close()
 
 
+async def test_timeout_covers_socket_send_and_closes_partial_frame(monkeypatch):
+    monkeypatch.setenv("DSM_DIAGNOSTIC_BANDWIDTH_MBPS", "1")
+    client, server = await _pair()
+    client.start(); server.start()
+    env = dsm_pb2.Envelope()
+    env.write.request_id = "slow-send"
+    env.write.data = b"x" * (1024 * 1024)
+    with pytest.raises(DSMTimeoutError):
+        await client.call(env, timeout=0.02)
+    assert client._closed
+    await server.close()
+
+
+async def test_duplicate_in_flight_request_id_is_rejected():
+    client, server = await _pair()
+    client.start(); server.start()
+    env = dsm_pb2.Envelope()
+    env.read.request_id = "same-id"
+    first = asyncio.create_task(client.call(env, timeout=.1))
+    await asyncio.sleep(.01)
+    with pytest.raises(ValueError, match="duplicate in-flight"):
+        await client.call(env, timeout=.1)
+    with pytest.raises(DSMTimeoutError):
+        await first
+    await client.close(); await server.close()
+
+
 async def test_concurrent_100():
     client, server = await _pair()
     client.start(); server.start()
