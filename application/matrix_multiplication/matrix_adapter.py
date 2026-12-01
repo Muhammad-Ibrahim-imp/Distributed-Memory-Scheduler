@@ -33,7 +33,7 @@ from compute import ComputeAPIClient, ComputeTask, TaskStatus
 
 class MatrixMultiplicationAdapter(ApplicationAdapter):
     def __init__(self, dsm_api: DSMAPI, block_size: int = 512, compute_api: ComputeAPIClient | None = None,
-                 io_concurrency: int = 1):
+                 io_concurrency: int = 1, rolling_upload: bool = False):
         super().__init__(dsm_api)
         if not isinstance(block_size, int) or block_size <= 0:
             raise ValueError("block_size must be a positive int")
@@ -41,7 +41,10 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         self.compute_api = compute_api
         if not isinstance(io_concurrency, int) or io_concurrency <= 0:
             raise ValueError("io_concurrency must be a positive int")
+        if not isinstance(rolling_upload, bool):
+            raise ValueError("rolling_upload must be a bool")
         self.io_concurrency = io_concurrency
+        self.rolling_upload = rolling_upload
         self.timings: dict[str, float] = {"chunking": 0.0, "processing": 0.0, "aggregation": 0.0}
 
     # -- helpers --------------------------------------------------------------
@@ -79,6 +82,48 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         rows, cols = matrix.shape
         chunking = 0.0
         tiles = [(i, j) for i in range(math.ceil(rows / bs)) for j in range(math.ceil(cols / bs))]
+        async def write_tile(oid, payload):
+            await self.dsm.write(oid, payload)
+            if self.compute_api is not None:
+                await self.dsm.seal(oid)
+
+        if self.rolling_upload:
+            pending: set[asyncio.Task] = set()
+            try:
+                for i, j in tiles:
+                    t0 = perf_counter()
+                    r0, c0 = i * bs, j * bs
+                    block = np.ascontiguousarray(matrix[r0:r0 + bs, c0:c0 + bs], dtype=dtype)
+                    payload = block.tobytes()
+                    chunking += perf_counter() - t0
+                    oid = await self.dsm.alloc(len(payload))
+                    meta = {"matrix": name, "row": i, "col": j, "r0": r0, "c0": c0,
+                            "shape": tuple(block.shape), "dtype": block.dtype.name,
+                            "matrix_shape": (rows, cols)}
+                    workload.object_ids.append(oid)
+                    workload.layout[oid] = meta
+                    if self.io_concurrency == 1:
+                        await write_tile(oid, payload)
+                        continue
+                    pending.add(asyncio.create_task(write_tile(oid, payload)))
+                    if len(pending) == self.io_concurrency:
+                        done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                        errors = []
+                        for task in done:
+                            try:
+                                task.result()
+                            except BaseException as exc:
+                                errors.append(exc)
+                        if errors:
+                            raise errors[0]
+                if pending:
+                    await asyncio.shield(asyncio.gather(*pending))
+            except BaseException:
+                if pending:
+                    await asyncio.shield(asyncio.gather(*pending, return_exceptions=True))
+                raise
+            return chunking
+
         # Allocate serially to preserve placement order, then overlap a bounded
         # window of writes and seals.
         for start in range(0, len(tiles), self.io_concurrency):
@@ -96,10 +141,6 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
                 workload.object_ids.append(oid)
                 workload.layout[oid] = meta
                 batch.append((oid, payload))
-            async def write_tile(oid, payload):
-                await self.dsm.write(oid, payload)
-                if self.compute_api is not None:
-                    await self.dsm.seal(oid)
             await asyncio.gather(*(write_tile(oid, payload) for oid, payload in batch))
         return chunking
 
@@ -119,7 +160,7 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         try:
             chunking = await self._store_blocks(a, "A", workload)
             chunking += await self._store_blocks(b, "B", workload)
-        except Exception:
+        except BaseException:
             await self.cleanup(workload)
             raise
         self.timings["chunking"] = chunking
@@ -147,7 +188,7 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         try:
             await self._store_blocks(a, "A", workload, dtype)
             await self._store_blocks(b, "B", workload, dtype)
-        except Exception:
+        except BaseException:
             await self.cleanup(workload)
             raise
         finally:

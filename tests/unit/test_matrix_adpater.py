@@ -1,3 +1,5 @@
+import asyncio
+
 import numpy as np
 import pytest
 
@@ -38,6 +40,75 @@ def test_decode_returns_read_only_zero_copy_view():
     np.testing.assert_array_equal(block, np.arange(6, dtype=np.float32).reshape(2, 3))
 
 
+@pytest.mark.asyncio
+async def test_default_upload_keeps_wave_barrier():
+    dsm = WaveGateDSM()
+    adapter = MatrixMultiplicationAdapter(dsm, block_size=2, io_concurrency=2)
+    prepare = asyncio.create_task(adapter.prepare((rand(4, 4), rand(4, 4))))
+    await asyncio.wait_for(dsm.second_finished.wait(), timeout=2)
+    assert not dsm.third_started.is_set()
+    dsm.first_release.set()
+    workload = await prepare
+    assert dsm.peak_active == 2
+    assert workload.object_ids == dsm.allocated
+    await adapter.cleanup(workload)
+
+
+@pytest.mark.asyncio
+async def test_opt_in_rolling_upload_releases_wave_barrier_with_bounded_writes():
+    dsm = WaveGateDSM()
+    adapter = MatrixMultiplicationAdapter(
+        dsm, block_size=2, io_concurrency=2, rolling_upload=True
+    )
+    prepare = asyncio.create_task(adapter.prepare((rand(4, 4), rand(4, 4))))
+    await asyncio.wait_for(dsm.second_finished.wait(), timeout=2)
+    await asyncio.wait_for(dsm.third_started.wait(), timeout=2)
+    assert not dsm.first_release.is_set()
+    assert dsm.peak_active <= 2
+    dsm.first_release.set()
+    workload = await prepare
+    assert workload.object_ids == dsm.allocated
+    assert [(workload.layout[oid]["matrix"], workload.layout[oid]["row"],
+             workload.layout[oid]["col"]) for oid in workload.object_ids] == [
+        (name, row, col) for name in ("A", "B")
+        for row in range(2) for col in range(2)
+    ]
+    await adapter.cleanup(workload)
+
+
+@pytest.mark.asyncio
+async def test_rolling_upload_drains_failed_write_before_cleanup():
+    dsm = WaveGateDSM(fail_at=1)
+    adapter = MatrixMultiplicationAdapter(
+        dsm, block_size=2, io_concurrency=2, rolling_upload=True
+    )
+    prepare = asyncio.create_task(adapter.prepare((rand(4, 4), rand(4, 4))))
+    await asyncio.wait_for(dsm.failed.wait(), timeout=2)
+    assert not prepare.done()
+    assert dsm.live_ids == set(dsm.allocated)
+    dsm.first_release.set()
+    with pytest.raises(DSMTimeoutError):
+        await prepare
+    assert dsm.live_ids == set()
+
+
+@pytest.mark.asyncio
+async def test_rolling_upload_drains_cancelled_writes_before_cleanup():
+    dsm = WaveGateDSM()
+    adapter = MatrixMultiplicationAdapter(
+        dsm, block_size=2, io_concurrency=2, rolling_upload=True
+    )
+    prepare = asyncio.create_task(adapter.prepare((rand(4, 4), rand(4, 4))))
+    await asyncio.wait_for(dsm.second_finished.wait(), timeout=2)
+    prepare.cancel()
+    await asyncio.sleep(0)
+    assert not prepare.done()
+    dsm.first_release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await prepare
+    assert dsm.live_ids == set()
+
+
 class FailAfterWrites(MockDSMAPI):
     def __init__(self, ok_writes: int):
         super().__init__()
@@ -58,6 +129,41 @@ class ReadTrackingDSM(MockDSMAPI):
     async def read(self, object_id):
         self.reads.append(object_id)
         return await super().read(object_id)
+
+
+class WaveGateDSM(MockDSMAPI):
+    def __init__(self, fail_at=None):
+        super().__init__()
+        self.allocated = []
+        self.active = self.peak_active = 0
+        self.first_release = asyncio.Event()
+        self.second_finished = asyncio.Event()
+        self.third_started = asyncio.Event()
+        self.failed = asyncio.Event()
+        self.fail_at = fail_at
+
+    async def alloc(self, size):
+        oid = await super().alloc(size)
+        self.allocated.append(oid)
+        return oid
+
+    async def write(self, object_id, data):
+        ordinal = self.allocated.index(object_id)
+        self.active += 1
+        self.peak_active = max(self.peak_active, self.active)
+        try:
+            if ordinal == 0:
+                await self.first_release.wait()
+            if ordinal == 1:
+                self.second_finished.set()
+            if ordinal == 2:
+                self.third_started.set()
+            if ordinal == self.fail_at:
+                self.failed.set()
+                raise DSMTimeoutError("injected")
+            await super().write(object_id, data)
+        finally:
+            self.active -= 1
 
 
 @pytest.mark.parametrize(
