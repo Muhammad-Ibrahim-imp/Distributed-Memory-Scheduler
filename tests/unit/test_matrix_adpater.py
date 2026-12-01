@@ -121,6 +121,51 @@ class FailAfterWrites(MockDSMAPI):
         await super().write(object_id, data)
 
 
+async def test_pipelined_upload_overlaps_worker_compute_with_rectangular_edges():
+    dsm = MockDSMAPI()
+    registry = HandlerRegistry()
+    register_matrix_handlers(registry)
+    worker = ComputeWorker("worker-1", registry, lambda _auth, _task: dsm, max_workers=2)
+    api = ComputeAPI([worker], security_context=object(), max_pending=3)
+    compute_started = asyncio.Event()
+    upload_finished = asyncio.Event()
+
+    class ObservedAdapter(MatrixMultiplicationAdapter):
+        async def _store_blocks(self, matrix, name, workload, dtype=None):
+            time = await super()._store_blocks(matrix, name, workload, dtype)
+            if name == "A" and compute_started.is_set():
+                upload_finished.set()
+            return time
+
+        async def execute(self, workload):
+            if not compute_started.is_set():
+                compute_started.set()
+                await asyncio.wait_for(upload_finished.wait(), timeout=5)
+            return await super().execute(workload)
+
+    left, right = rand(13, 17, seed=19), rand(17, 11, seed=20)
+    try:
+        result = await ObservedAdapter(dsm, 5, compute_api=api).run_pipelined((left, right))
+        np.testing.assert_allclose(result, left @ right, rtol=1e-10, atol=1e-10)
+        assert dsm.live_ids == set()
+    finally:
+        worker.close()
+
+
+async def test_pipelined_failed_prefetch_is_reclaimed():
+    dsm = FailAfterWrites(ok_writes=7)
+
+    class FailedAdapter(MatrixMultiplicationAdapter):
+        async def execute(self, workload):
+            await asyncio.sleep(0)
+            raise DSMTimeoutError("worker failed")
+
+    adapter = FailedAdapter(dsm, 2, compute_api=object())
+    with pytest.raises(DSMTimeoutError, match="worker failed"):
+        await adapter.run_pipelined((rand(6, 4), rand(4, 4)))
+    assert not dsm.live_ids
+
+
 class ReadTrackingDSM(MockDSMAPI):
     def __init__(self):
         super().__init__()

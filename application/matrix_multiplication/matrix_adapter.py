@@ -260,6 +260,56 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         self.timings["processing"] = processing
         return processed
 
+    async def run_pipelined(self, input_data: Any) -> np.ndarray:
+        """Upload the next row of tiles while workers compute the current row."""
+        if self.compute_api is None:
+            raise InvalidRequestError("pipelined matrix multiplication requires a compute API")
+        a, b = self._validate(input_data)
+        result = np.empty((a.shape[0], b.shape[1]), dtype=a.dtype)
+        right = PreparedWorkload(object_ids=[])
+        pending_upload = None
+        pending_compute = None
+        current = None
+        following = None
+
+        async def process(row, offset):
+            inputs = PreparedWorkload(
+                right.object_ids + row.object_ids, right.layout | row.layout,
+            )
+            output = await self.execute(inputs)
+            try:
+                block = await self.collect_result(output)
+                result[offset:offset + len(block)] = block
+            finally:
+                await self.cleanup(output)
+
+        try:
+            await self._store_blocks(b, "B", right)
+            following = PreparedWorkload(object_ids=[])
+            await self._store_blocks(a[:self.block_size], "A", following)
+            for offset in range(0, a.shape[0], self.block_size):
+                current, following = following, None
+                pending_compute = asyncio.create_task(process(current, offset))
+                next_offset = offset + self.block_size
+                if next_offset < a.shape[0]:
+                    following = PreparedWorkload(object_ids=[])
+                    pending_upload = asyncio.create_task(self._store_blocks(
+                        a[next_offset:next_offset + self.block_size], "A", following,
+                    ))
+                await asyncio.shield(pending_compute)
+                pending_compute = None
+                await self.cleanup(current)
+                current = None
+                if pending_upload is not None:
+                    await asyncio.shield(pending_upload)
+                    pending_upload = None
+            return result
+        finally:
+            active = [task for task in (pending_compute, pending_upload) if task is not None]
+            if active:
+                await asyncio.shield(asyncio.gather(*active, return_exceptions=True))
+            await self.cleanup(right, current, following)
+
     async def _execute_with_compute(self, workload: PreparedWorkload) -> PreparedWorkload:
         a_ids, b_ids = self._index(workload, "A"), self._index(workload, "B")
         if not a_ids or not b_ids:
