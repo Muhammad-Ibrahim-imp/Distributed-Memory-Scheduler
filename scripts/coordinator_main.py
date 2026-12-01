@@ -109,7 +109,7 @@ async def main():
     node_client = NodeClient(router)   # A2's NodeClient protocol on top of B1's router
 
     # 3. A2 Directory
-    directory = Directory()
+    directory = Directory(index_shards=int(os.environ.get("DSM_DIRECTORY_SHARDS", "1")))
 
     # 4. B2 Scheduler (real per-node resources from heartbeats)
     res_provider = RegistryResourceProvider(registry)
@@ -177,6 +177,7 @@ async def main():
         probe.stop()
         probe_task.cancel()
         await server.stop()
+        await core.audit.drain()
         core.audit.close()
         repository.close()
 

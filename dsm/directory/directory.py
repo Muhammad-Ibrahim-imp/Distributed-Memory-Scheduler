@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 # raised by bump_version if the object is unknown
 from common.types.errors import ObjectNotFoundError
 import asyncio
@@ -6,6 +8,43 @@ from enum import Enum
 from uuid import uuid4
 
 from dsm.consistency import ConsistencyManager
+
+
+class _ShardedRecords:
+    """Dict-like record index; keeps insertion order for directory scans."""
+
+    def __init__(self, shard_count: int) -> None:
+        self._shards: list[dict[str, ObjectRecord]] = [{} for _ in range(shard_count)]
+        self._order: dict[str, None] = {}
+
+    def _shard(self, key: str) -> dict[str, ObjectRecord]:
+        return self._shards[hash(key) % len(self._shards)]
+
+    def __getitem__(self, key: str) -> ObjectRecord:
+        return self._shard(key)[key]
+
+    def __setitem__(self, key: str, record: ObjectRecord) -> None:
+        self._shard(key)[key] = record
+        self._order.setdefault(key, None)
+
+    def get(self, key: str, default=None):
+        return self._shard(key).get(key, default)
+
+    def pop(self, key: str, default=None):
+        value = self._shard(key).pop(key, default)
+        self._order.pop(key, None)
+        return value
+
+    def clear(self) -> None:
+        for shard in self._shards:
+            shard.clear()
+        self._order.clear()
+
+    def __iter__(self):
+        return iter(self._order)
+
+    def values(self):
+        return (self[key] for key in self._order)
 
 
 class ObjectState(str, Enum):
@@ -41,13 +80,17 @@ class ObjectRecord:
 class Directory:
     """Global object namespace with a lock for each object's metadata."""
 
-    def __init__(self, coordinator_generation: str | None = None) -> None:
+    def __init__(self, coordinator_generation: str | None = None, *, index_shards: int = 1) -> None:
+        if not isinstance(index_shards, int) or isinstance(index_shards, bool) or index_shards <= 0:
+            raise ValueError("index_shards must be a positive integer")
         self._coordinator_generation = self._validate_generation(
             coordinator_generation
             if coordinator_generation is not None
             else str(uuid4())
         )
-        self._records: dict[str, ObjectRecord] = {}
+        self._records = (
+            {} if index_shards == 1 else _ShardedRecords(index_shards)
+        )
         self._consistency = ConsistencyManager()
 
     @staticmethod

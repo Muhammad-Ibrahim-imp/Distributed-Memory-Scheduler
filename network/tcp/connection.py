@@ -1,4 +1,5 @@
 import asyncio
+import os
 import socket
 from collections import defaultdict
 from time import perf_counter
@@ -20,7 +21,7 @@ class Connection:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.reader, self.writer = reader, writer
         sock = writer.get_extra_info("socket")
-        if sock is not None:
+        if os.environ.get("DSM_TCP_NODELAY", "1") == "1" and sock is not None and sock.family in (socket.AF_INET, socket.AF_INET6):
             try:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except OSError:

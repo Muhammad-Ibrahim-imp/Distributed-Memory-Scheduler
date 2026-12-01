@@ -207,7 +207,7 @@ class CoordinatorServer:
         ):
             await self._send_error(conn, env, "AUTH_REJECTED", "obsolete coordinator generation")
             return
-        if field == "seal" and env.coordinator_generation != self.generation.value:
+        if field in ("seal", "put") and env.coordinator_generation != self.generation.value:
             await self._send_error(conn, env, "AUTH_REJECTED", "obsolete coordinator generation")
             return
         if field == "compute_submit":
@@ -247,7 +247,23 @@ class CoordinatorServer:
             return
         dsm = self.runtime.bind(env.identity)
         try:
-            if field == "alloc":
+            if field == "put":
+                request = env.put
+                obj_id = await dsm.alloc(len(request.data))
+                try:
+                    await dsm.write(obj_id, request.data)
+                    if request.seal:
+                        await dsm.seal(obj_id)
+                except (Exception, asyncio.CancelledError):
+                    try:
+                        await dsm.free(obj_id)
+                    except Exception:
+                        pass
+                    raise
+                resp = dsm_pb2.Envelope()
+                resp.put_response.request_id = rid
+                resp.put_response.object_id = obj_id
+            elif field == "alloc":
                 obj_id = await dsm.alloc(env.alloc.size)
                 resp = dsm_pb2.Envelope()
                 resp.alloc_response.request_id = rid
@@ -561,6 +577,14 @@ class CoordinatorServer:
         if entry is None or entry["owner"] != env.identity:
             await self._send_error(conn, env, "OBJECT_NOT_FOUND", "unknown compute task")
             return
+        if request.wait_ms and not entry.get("status_waiting"):
+            future = entry["future"]
+            if not future.done():
+                entry["status_waiting"] = True
+                try:
+                    await asyncio.wait((future,), timeout=min(request.wait_ms, 5000) / 1000)
+                finally:
+                    entry.pop("status_waiting", None)
         await self._send_compute_response(conn, request.request_id, request.task_id,
                                           entry["status"], entry["result"], entry["node_id"])
 
@@ -778,10 +802,11 @@ class CoordinatorServer:
         # Use IP for pre-auth events, identity for post-auth events
         actor = actor_id if actor_id else (env.identity or "-")
         try:
-            self.audit.log_security_event(
-                EventType(event_type_name), actor,
-                Severity.WARNING, Result(result), self._rid_of(env) or "-", **extra
-            )
+            args = (EventType(event_type_name), actor, Severity.WARNING, Result(result), self._rid_of(env) or "-")
+            if os.environ.get("DSM_BATCH_AUDIT") == "1":
+                await self.audit.log_security_event_batched(*args, **extra)
+            else:
+                self.audit.log_security_event(*args, **extra)
         except Exception:
             pass
 

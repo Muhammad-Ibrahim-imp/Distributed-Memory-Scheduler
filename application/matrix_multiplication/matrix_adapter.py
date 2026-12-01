@@ -34,7 +34,8 @@ from compute import ComputeAPIClient, ComputeTask, TaskStatus
 
 class MatrixMultiplicationAdapter(ApplicationAdapter):
     def __init__(self, dsm_api: DSMAPI, block_size: int = 512, compute_api: ComputeAPIClient | None = None,
-                 io_concurrency: int = 8, task_concurrency: int = 8):
+                 io_concurrency: int = 8, task_concurrency: int = 8,
+                 rolling_upload: bool = False, fused_upload: bool = False):
         super().__init__(dsm_api)
         if not isinstance(block_size, int) or block_size <= 0:
             raise ValueError("block_size must be a positive int")
@@ -42,10 +43,16 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         self.compute_api = compute_api
         if not isinstance(io_concurrency, int) or io_concurrency <= 0:
             raise ValueError("io_concurrency must be a positive int")
+        if not isinstance(rolling_upload, bool):
+            raise ValueError("rolling_upload must be a bool")
         self.io_concurrency = io_concurrency
         if not isinstance(task_concurrency, int) or task_concurrency <= 0:
             raise ValueError("task_concurrency must be a positive int")
         self.task_concurrency = task_concurrency
+        self.rolling_upload = rolling_upload
+        if fused_upload and (rolling_upload or io_concurrency != 1 or not callable(getattr(dsm_api, "put", None))):
+            raise ValueError("fused_upload requires serial uploads and a DSM client with put()")
+        self.fused_upload = fused_upload
         self.timings: dict[str, float] = {"chunking": 0.0, "processing": 0.0, "aggregation": 0.0}
 
     # -- helpers --------------------------------------------------------------
@@ -73,7 +80,7 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         expected = int(np.prod(shape)) * dtype.itemsize
         if len(data) != expected:
             raise IntegrityError(f"object has {len(data)} bytes, expected {expected}")
-        return np.frombuffer(data, dtype=dtype).reshape(shape).copy()
+        return np.frombuffer(data, dtype=dtype).reshape(shape)
 
     async def _store_blocks(
         self, matrix: np.ndarray, name: str, workload: PreparedWorkload,
@@ -83,38 +90,71 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         rows, cols = matrix.shape
         chunking = 0.0
         tiles = [(i, j) for i in range(math.ceil(rows / bs)) for j in range(math.ceil(cols / bs))]
-        # Keep allocation order stable while continuously replenishing a bounded
-        # set of writes; batch barriers otherwise leave the pipeline idle.
-        active = set()
         async def write_tile(oid, payload):
             await self.dsm.write(oid, payload)
             if self.compute_api is not None:
                 await self.dsm.seal(oid)
 
-        try:
-            for i, j in tiles:
+        if self.rolling_upload:
+            pending: set[asyncio.Task] = set()
+            try:
+                for i, j in tiles:
+                    t0 = perf_counter()
+                    r0, c0 = i * bs, j * bs
+                    block = np.ascontiguousarray(matrix[r0:r0 + bs, c0:c0 + bs], dtype=dtype)
+                    payload = block.tobytes()
+                    chunking += perf_counter() - t0
+                    oid = await self.dsm.alloc(len(payload))
+                    meta = {"matrix": name, "row": i, "col": j, "r0": r0, "c0": c0,
+                            "shape": tuple(block.shape), "dtype": block.dtype.name,
+                            "matrix_shape": (rows, cols)}
+                    workload.object_ids.append(oid)
+                    workload.layout[oid] = meta
+                    if self.io_concurrency == 1:
+                        await write_tile(oid, payload)
+                        continue
+                    pending.add(asyncio.create_task(write_tile(oid, payload)))
+                    if len(pending) == self.io_concurrency:
+                        done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                        errors = []
+                        for task in done:
+                            try:
+                                task.result()
+                            except BaseException as exc:
+                                errors.append(exc)
+                        if errors:
+                            raise errors[0]
+                if pending:
+                    await asyncio.shield(asyncio.gather(*pending))
+            except BaseException:
+                if pending:
+                    await asyncio.shield(asyncio.gather(*pending, return_exceptions=True))
+                raise
+            return chunking
+
+        # Allocate serially to preserve placement order, then overlap a bounded
+        # window of writes and seals.
+        for start in range(0, len(tiles), self.io_concurrency):
+            batch = []
+            for i, j in tiles[start:start + self.io_concurrency]:
                 t0 = perf_counter()
                 r0, c0 = i * bs, j * bs
                 block = np.ascontiguousarray(matrix[r0:r0 + bs, c0:c0 + bs], dtype=dtype)
                 payload = block.tobytes()
                 chunking += perf_counter() - t0
-                oid = await self.dsm.alloc(len(payload))
+                if self.fused_upload:
+                    oid = await self.dsm.put(payload, seal=self.compute_api is not None)
+                else:
+                    oid = await self.dsm.alloc(len(payload))
                 meta = {"matrix": name, "row": i, "col": j, "r0": r0, "c0": c0,
                         "shape": tuple(block.shape), "dtype": block.dtype.name,
                         "matrix_shape": (rows, cols)}
                 workload.object_ids.append(oid)
                 workload.layout[oid] = meta
-                active.add(asyncio.create_task(write_tile(oid, payload)))
-                if len(active) >= self.io_concurrency:
-                    done, active = await asyncio.wait(active, return_when=asyncio.FIRST_COMPLETED)
-                    await asyncio.gather(*done)
-            if active:
-                await asyncio.gather(*active)
-        except BaseException:
-            for task in active:
-                task.cancel()
-            await asyncio.gather(*active, return_exceptions=True)
-            raise
+                if not self.fused_upload:
+                    batch.append((oid, payload))
+            if batch:
+                await asyncio.gather(*(write_tile(oid, payload) for oid, payload in batch))
         return chunking
 
     @staticmethod
@@ -133,7 +173,7 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         try:
             chunking = await self._store_blocks(a, "A", workload)
             chunking += await self._store_blocks(b, "B", workload)
-        except Exception:
+        except BaseException:
             await self.cleanup(workload)
             raise
         self.timings["chunking"] = chunking
@@ -161,7 +201,7 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         try:
             await self._store_blocks(a, "A", workload, dtype)
             await self._store_blocks(b, "B", workload, dtype)
-        except Exception:
+        except BaseException:
             await self.cleanup(workload)
             raise
         finally:
@@ -230,7 +270,10 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
                         )
                         t0 = perf_counter()
                         prod = a_blk @ b_blk
-                        acc = prod if acc is None else acc + prod
+                        if acc is None:
+                            acc = prod
+                        else:
+                            acc += prod
                         processing += perf_counter() - t0
                         del a_blk, b_blk, prod
 
@@ -249,6 +292,56 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
             raise
         self.timings["processing"] = processing
         return processed
+
+    async def run_pipelined(self, input_data: Any) -> np.ndarray:
+        """Upload the next row of tiles while workers compute the current row."""
+        if self.compute_api is None:
+            raise InvalidRequestError("pipelined matrix multiplication requires a compute API")
+        a, b = self._validate(input_data)
+        result = np.empty((a.shape[0], b.shape[1]), dtype=a.dtype)
+        right = PreparedWorkload(object_ids=[])
+        pending_upload = None
+        pending_compute = None
+        current = None
+        following = None
+
+        async def process(row, offset):
+            inputs = PreparedWorkload(
+                right.object_ids + row.object_ids, right.layout | row.layout,
+            )
+            output = await self.execute(inputs)
+            try:
+                block = await self.collect_result(output)
+                result[offset:offset + len(block)] = block
+            finally:
+                await self.cleanup(output)
+
+        try:
+            await self._store_blocks(b, "B", right)
+            following = PreparedWorkload(object_ids=[])
+            await self._store_blocks(a[:self.block_size], "A", following)
+            for offset in range(0, a.shape[0], self.block_size):
+                current, following = following, None
+                pending_compute = asyncio.create_task(process(current, offset))
+                next_offset = offset + self.block_size
+                if next_offset < a.shape[0]:
+                    following = PreparedWorkload(object_ids=[])
+                    pending_upload = asyncio.create_task(self._store_blocks(
+                        a[next_offset:next_offset + self.block_size], "A", following,
+                    ))
+                await asyncio.shield(pending_compute)
+                pending_compute = None
+                await self.cleanup(current)
+                current = None
+                if pending_upload is not None:
+                    await asyncio.shield(pending_upload)
+                    pending_upload = None
+            return result
+        finally:
+            active = [task for task in (pending_compute, pending_upload) if task is not None]
+            if active:
+                await asyncio.shield(asyncio.gather(*active, return_exceptions=True))
+            await self.cleanup(right, current, following)
 
     async def _execute_with_compute(self, workload: PreparedWorkload) -> PreparedWorkload:
         a_ids, b_ids = self._index(workload, "A"), self._index(workload, "B")

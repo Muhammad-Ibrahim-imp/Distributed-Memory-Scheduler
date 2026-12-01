@@ -33,6 +33,8 @@ message Envelope {
     ComputeResponse compute_response = 31;
     ComputeObjectAccess compute_object_access = 32;
     ComputeObjectResponse compute_object_response = 33;
+    PutRequest put = 41;
+    AllocateResponse put_response = 42;
     SealRequest seal = 34;
     SealResponse seal_response = 35;
     ClusterStatsRequest cluster_stats_request = 36;
@@ -103,7 +105,11 @@ message ComputeSubmit {
   bool direct_local_reads = 10;
 }
 message ComputeCancel { string request_id = 1; string task_id = 2; }
-message ComputeStatusRequest { string request_id = 1; string task_id = 2; }
+message ComputeStatusRequest {
+  string request_id = 1;
+  string task_id = 2;
+  uint32 wait_ms = 3;
+}
 message ComputeWorkerRequest {
   string request_id = 1;
   string task_id = 2;
@@ -146,4 +152,10 @@ message ComputeObjectResponse {
   string object_id = 2;
   bytes data = 3;
   string storage_node_id = 4;
+}
+
+message PutRequest {
+  string request_id = 1;
+  bytes data = 2;
+  bool seal = 3;
 }

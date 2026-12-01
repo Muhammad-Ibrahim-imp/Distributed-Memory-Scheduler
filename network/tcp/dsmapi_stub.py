@@ -166,6 +166,14 @@ class RemoteDSMAPI:
         env.alloc.size = size
         return (await self._call(env)).alloc_response.object_id
 
+    async def put(self, data: bytes, *, seal: bool = False) -> str:
+        """Allocate and populate one object in one coordinator request."""
+        env = self._env()
+        env.put.request_id = self._rid()
+        env.put.data = data
+        env.put.seal = seal
+        return (await self._call(env)).put_response.object_id
+
     async def get_cluster_stats(self):
         """Return the coordinator's latest registered-node capacity and usage reports."""
         env = self._env()

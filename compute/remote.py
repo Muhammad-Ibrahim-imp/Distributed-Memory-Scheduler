@@ -12,7 +12,7 @@ from compute.task import ComputeResult, ComputeTask, TaskStatus
 
 class NetworkComputeAPI:
     def __init__(self, dsm_api, max_pending: int = 32, poll_interval: float = 0.1,
-                 direct_local_reads: bool = True):
+                 direct_local_reads: bool = True, wait_for_completion: bool = False):
         if max_pending <= 0 or poll_interval <= 0:
             raise ValueError("max_pending and poll_interval must be positive")
         if not isinstance(direct_local_reads, bool):
@@ -20,6 +20,7 @@ class NetworkComputeAPI:
         self.dsm = dsm_api
         self._max_pending = max_pending
         self.direct_local_reads = direct_local_reads
+        self.wait_for_completion = wait_for_completion
         self._pending = asyncio.Semaphore(max_pending)
         self._poll_interval = poll_interval
         self._status_poll_lock = asyncio.Lock()
@@ -101,11 +102,13 @@ class NetworkComputeAPI:
         return tuple(submitted)
 
 
-    async def _request(self, field: str, task_id: str) -> ComputeResult:
+    async def _request(self, field: str, task_id: str, *, wait_ms: int = 0) -> ComputeResult:
         env = self.dsm._env()
         request = getattr(env, field)
         request.request_id = f"compute-{field}-{uuid4()}"
         request.task_id = task_id
+        if wait_ms:
+            request.wait_ms = wait_ms
         response = await self.dsm._call(env)
         return self._result(response.compute_response)
 
@@ -131,8 +134,10 @@ class NetworkComputeAPI:
                         timeout = max(1.0, self._poll_interval) if self._push_notifications else self._poll_interval
                         await asyncio.wait_for(event.wait(), timeout=timeout)
                     except asyncio.TimeoutError:
-                        # Older coordinators do not send completion notifications.
-                        result = await self._request_status(task_id)
+                        if self.wait_for_completion:
+                            result = await self._request("compute_status", task_id, wait_ms=5000)
+                        else:
+                            result = await self._request_status(task_id)
                 else:
                     event.clear()
                 if result is None:
