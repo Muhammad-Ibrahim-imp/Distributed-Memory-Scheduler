@@ -29,6 +29,15 @@ def rand(m, n, dtype=np.float64, seed=0):
     return np.random.default_rng(seed).standard_normal((m, n)).astype(dtype)
 
 
+def test_decode_returns_read_only_zero_copy_view():
+    data = np.arange(6, dtype=np.float32).tobytes()
+    block = MatrixMultiplicationAdapter._decode(
+        data, {"dtype": "float32", "shape": (2, 3)}
+    )
+    assert not block.flags.writeable
+    np.testing.assert_array_equal(block, np.arange(6, dtype=np.float32).reshape(2, 3))
+
+
 class FailAfterWrites(MockDSMAPI):
     def __init__(self, ok_writes: int):
         super().__init__()

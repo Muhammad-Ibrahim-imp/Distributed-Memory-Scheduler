@@ -69,7 +69,7 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
         expected = int(np.prod(shape)) * dtype.itemsize
         if len(data) != expected:
             raise IntegrityError(f"object has {len(data)} bytes, expected {expected}")
-        return np.frombuffer(data, dtype=dtype).reshape(shape).copy()
+        return np.frombuffer(data, dtype=dtype).reshape(shape)
 
     async def _store_blocks(
         self, matrix: np.ndarray, name: str, workload: PreparedWorkload,
@@ -188,7 +188,10 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
                         )
                         t0 = perf_counter()
                         prod = a_blk @ b_blk
-                        acc = prod if acc is None else acc + prod
+                        if acc is None:
+                            acc = prod
+                        else:
+                            acc += prod
                         processing += perf_counter() - t0
                         del a_blk, b_blk, prod
 
