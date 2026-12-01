@@ -24,7 +24,10 @@ def pack_array(arr: np.ndarray) -> bytes:
     dt = arr.dtype.str.encode("ascii")
     head = _MAGIC + struct.pack("<BB", _VERSION, len(dt)) + dt
     head += struct.pack("<B", arr.ndim) + struct.pack(f"<{arr.ndim}Q", *arr.shape)
-    return head + np.ascontiguousarray(arr).tobytes()
+    contiguous = np.ascontiguousarray(arr)
+    if not contiguous.nbytes:
+        return head
+    return b"".join((head, memoryview(contiguous.view(np.uint8)).cast("B")))
 
 
 def unpack_array(data: bytes, copy: bool = True) -> np.ndarray:
