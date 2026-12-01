@@ -27,7 +27,7 @@ A separate TLS smoke test enabled fused uploads, completion waits, locality, exp
 
 The coordinator and node entry points accept `DSM_EVENT_LOOP=uvloop` when uvloop is installed on a supported host. The Windows test host uses asyncio. The available WSL environment failed to start, so this comparison has no Linux timing.
 
-The initial follow-up unit suite passed **445 tests with 1 skipped**, and the three-node TLS integration test passed. After the audit change, the audit and persistence suite passed **29 tests**. The prior 545-test full regression result applies to the earlier copy reductions.
+The final unit and security run with the compiled DLL available passed **556 tests with 2 skipped**. The three-node TLS integration test passed before the last component additions. The separate combined smoke test covered the later audit and directory flags. The prior 545-test full regression result applies to the earlier copy reductions.
 
 `DSM_BATCH_AUDIT=1` groups eligible coordinator audit records into SQLite transactions on a background thread. Requests wait for the commit and listener notification. Each batch contains at most 64 records. The local audit comparison used seven measured pairs after a warm-up and counted every database row. It measures audit bursts and does not establish a matrix workload speedup.
 
