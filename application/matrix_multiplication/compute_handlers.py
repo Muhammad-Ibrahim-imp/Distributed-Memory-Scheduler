@@ -25,7 +25,10 @@ def multiply_block(inputs: tuple[bytes, ...], parameters: Mapping[str, Any]) -> 
     if left.shape[1] != right.shape[0]:
         raise ValueError("matrix block dimensions do not align")
     result = np.ascontiguousarray(left @ right)
-    return HandlerOutput(result.tobytes(), {"shape": list(result.shape), "dtype": result.dtype.name})
+    return HandlerOutput(result.tobytes(), {
+        "shape": list(result.shape), "dtype": result.dtype.name,
+        "tile": list(parameters["tile"]),
+    })
 
 
 def add_block(inputs: tuple[bytes, ...], parameters: Mapping[str, Any]) -> HandlerOutput:
@@ -35,7 +38,10 @@ def add_block(inputs: tuple[bytes, ...], parameters: Mapping[str, Any]) -> Handl
     shape = tuple(parameters["shape"])
     left, right = (_array(data, shape, dtype) for data in inputs)
     result = np.ascontiguousarray(left + right)
-    return HandlerOutput(result.tobytes(), {"shape": list(result.shape), "dtype": result.dtype.name})
+    return HandlerOutput(result.tobytes(), {
+        "shape": list(result.shape), "dtype": result.dtype.name,
+        "tile": list(parameters["tile"]),
+    })
 
 
 def register_matrix_handlers(registry: HandlerRegistry) -> None:
