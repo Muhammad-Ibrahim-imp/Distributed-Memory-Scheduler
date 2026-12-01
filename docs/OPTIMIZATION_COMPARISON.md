@@ -15,6 +15,7 @@ The earlier report covers reduced copying and the tile-size sweep. This follow-u
 | Increase tile width with fused uploads already enabled | 6.365 s, 110 requests at 128 | 1.204 s, 16 requests at 256 | 81% lower median time for this small multiply |
 | Persist a local burst of 128 audit events in SQLite | 514.97 ms | 43.29 ms | 92% lower median burst time |
 | Shard the in-memory object directory into 16 dictionaries | 0.2651 s | 0.5914 s | Sharding was slower in all five paired rounds |
+| Compile image tile reassembly as a C helper | 122.57 ms | 91.22 ms | 26% lower median, byte-exact output |
 
 The fused RPC uses the same authenticated owner and existing object lifecycle operations. It reduces client round trips while preserving placement order. The coordinator still performs allocation, writing and sealing against the node. The branch exposes the variant as `fused_upload=True` for remote matrix clients.
 
@@ -32,9 +33,13 @@ The initial follow-up unit suite passed **445 tests with 1 skipped**, and the th
 
 Set `DSM_DIRECTORY_SHARDS=16` to reproduce the sharded layout on the coordinator. The local comparison timed inserts, lookups, a full node-state scan and removal for 100,000 records. Sharding adds an ordered index and a hash lookup. Both variants retain per-object locks and run directory operations on one event loop.
 
+The C helper is opt-in through `reassemble(..., use_native=True)`. It checks array dtypes, layout and copy bounds before dispatch and uses the Python implementation for unsupported inputs. The Windows x64 build used Zig 0.17.1 because the installed GCC targeted x86. Eight tests passed with the compiled DLL available. Seven local runs of the 2048 × 2048 RGB image benchmark compared 1,024 tiles with a two-pixel halo. The ranges overlapped, so this result applies to the measured workload.
+
 ## Reproduction
 
 Start the normal TLS coordinator and nodes with a test client identity. Use single-threaded BLAS and set the standard coordinator host, port, certificate and enrollment configuration. Run `python -m benchmarks.compare_matrix_tiles --comparison fused` for the four upload and completion combinations, or pass `completion`, `upload`, `combined`, `tile` or `tile-fused`. Use `python scripts/benchmark_zarr_input.py --dimension 512 --tile 64 --repeats 3 --work-dir .test-tmp/zarr-benchmark` to compare local input reads with the optional Zarr library installed.
+
+For the compiled image benchmark, build a library matching the Python process architecture with `python scripts/build_native_image_reassemble.py`. Pass `--zig PATH_TO_ZIG` when using Zig. Set `DSM_NATIVE_IMAGE_LIBRARY` to the built path if using a custom output location, then run `python scripts/benchmark_native_image_reassemble.py`.
 
 The existing connection already reuses the TLS session and the coordinator already holds rate-limit and trust state in memory. The rolling upload variant overlaps operations within the input stage. It keeps the existing boundary between input preparation and compute.
 

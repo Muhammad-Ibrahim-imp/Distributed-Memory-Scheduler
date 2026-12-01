@@ -83,10 +83,22 @@ def crop_core(tile: np.ndarray, spec: TileSpec) -> np.ndarray:
 
 
 def reassemble(tiles: Sequence[np.ndarray], specs: Sequence[TileSpec],
-               shape: tuple[int, ...], dtype) -> np.ndarray:
+               shape: tuple[int, ...], dtype, *, use_native: bool = False) -> np.ndarray:
     if len(tiles) != len(specs):
         raise ReconstructionError(f"{len(tiles)} tiles for {len(specs)} specs")
     out = np.zeros(shape, dtype=dtype)
+    if use_native:
+        covered = 0
+        for tile, spec in zip(tiles, specs):
+            if tile.shape[:2] != spec.padded_shape or tile.shape[2:] != tuple(shape[2:]):
+                raise ReconstructionError(f"tile {spec.index} has shape {tile.shape}, "
+                                          f"expected {spec.padded_shape}+{tuple(shape[2:])}")
+            covered += spec.core_shape[0] * spec.core_shape[1]
+        if covered != shape[0] * shape[1]:
+            raise ReconstructionError("tiles do not cover the image exactly once")
+        from application.image_processing.native_reassemble import copy_core_tiles
+        if copy_core_tiles(out, tiles, specs):
+            return out
     covered = 0
     for tile, spec in zip(tiles, specs):
         if tile.shape[:2] != spec.padded_shape or tile.shape[2:] != tuple(shape[2:]):
