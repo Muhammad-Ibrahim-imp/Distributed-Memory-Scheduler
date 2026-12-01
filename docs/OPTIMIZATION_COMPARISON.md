@@ -44,3 +44,27 @@ For the compiled image benchmark, build a library matching the Python process ar
 The existing connection already reuses the TLS session and the coordinator already holds rate-limit and trust state in memory. The rolling upload variant overlaps operations within the input stage. It keeps the existing boundary between input preparation and compute.
 
 The larger alternatives from the document still require separate implementations and acceptance tests. Those include a compiled or gRPC gateway, external metadata and a durable task queue. A gateway comparison would need equivalent certificate and identity handling. The storage and queue variants would need equivalent recovery and durability guarantees.
+
+## Upload-to-compute overlap
+
+`MatrixMultiplicationAdapter.run_pipelined` uploads B once. It processes one row of A tiles while uploading the next row. After collecting the current result row, it frees its input and output tiles. It keeps at most two A rows in DSM at a time, in addition to B and compute intermediates. The result array is assembled in client memory.
+
+The 384 × 384 Windows loopback test used 128-wide tiles, fused upload in both paths, and three authenticated resource nodes. One warm-up pair preceded two measured pairs. Every result matched NumPy.
+
+| Path | Measured seconds | Median seconds | Median client requests |
+|---|---|---:|---:|
+| Upload all inputs before compute | 19.3430, 19.4487 | 19.3958 | 316 |
+| Overlap uploads and compute by tile row | 18.0149, 17.9576 | 17.9862 | 286.5 |
+
+The pipelined path took about 7% less time in this sample. Call counts include retries, and the two paths can place tiles differently. Run `python -m benchmarks.compare_matrix_tiles --comparison pipeline --dimension 384 --pairs 3` on an authenticated cluster to repeat.
+
+## Gateway transport isolation
+
+`python -m benchmarks.compare_gateway_transport --certs PATH` compares the project's framed TCP connection with a gRPC bidirectional stream. Both use persistent loopback connections, the same mTLS credentials and Protobuf envelopes, and verify each echoed message. Five measured pairs followed one warm-up pair. This experiment measures transport round trips. A production gateway replacement would also need coordinator identity, revocation, and worker routing tests.
+
+| Payload | TCP median ms per echo | gRPC median ms per echo |
+|---|---:|---:|
+| 64 B | 0.154 | 0.802 |
+| 256 KiB | 7.839 | 12.681 |
+
+The uvloop retry hit a host disk-space error while WSL tried to create its swap disk. Linux performance remains unmeasured.
