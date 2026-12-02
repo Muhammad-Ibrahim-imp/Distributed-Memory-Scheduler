@@ -18,8 +18,8 @@ rate_limit:
     bucket_capacity: 20
     refill_per_second: 5
   node_level:                 # A1; fraction of each node's OWN capacity
-    max_memory_fraction_per_client: 0.5   # x total_capacity_bytes at node startup
-    max_objects_per_client: 10000         # absolute count, per client per node
+    max_memory_fraction_per_client: 0.9   # x total_capacity_bytes at node startup
+    max_objects_per_client: 100000        # absolute count, per client per node
 
 trust_state:
   suspicious_trigger:
