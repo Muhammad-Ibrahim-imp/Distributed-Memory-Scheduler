@@ -83,6 +83,53 @@ The optimized script now exports client framed bytes/requests, coordinator-to-no
 
 ## Resource and safety checks
 
+### Two Windows nodes, 2 GiB each, 9000 × 9000
+
+On the experiment branch, run `start-dsm.bat` on both laptops. On laptop 1
+choose option 1 to start the coordinator and its worker in separate processes.
+Use option 2 to create the remote worker package, copy the package securely,
+and choose option 3 on laptop 2. Both launch paths automatically set the
+worker cap and pool. Use options 4 and 5 to provision and open an authenticated
+client shell if needed. The launcher requires a working Python 3.12
+`.venv-lan`.
+
+For manual worker startup, install pywin32 into the worker's Python
+environment and set these variables before starting each worker.
+
+```powershell
+$env:DSM_WINDOWS_NODE_LIMIT_2GIB = '1'
+$env:NODE_CAPACITY_BYTES = '1610612736'
+$env:OPENBLAS_NUM_THREADS = '1'
+$env:OMP_NUM_THREADS = '1'
+python scripts\node_main.py
+```
+
+Each worker must print `Windows process memory cap: 2147483648 bytes`. The cap
+is on committed memory per worker process. The separate coordinator process
+on laptop 1 has its own memory usage. Each worker advertises up to 1.5 GiB
+for DSM allocations, leaving room for Python, network copies and compute.
+Keep the project's configured per-client memory fraction at 0.9 for this run.
+
+From the authenticated client shell, run a small check first, then the full
+case. Use the project Python with its dependencies installed.
+
+```powershell
+python scripts\benchmark_final.py --mode direct --pipeline --dtype float64 --dimensions 1024 --tile 512 --require-workers 2 --repeats 1 --output results\two-nodes-2gib-smoke.json
+python scripts\benchmark_final.py --mode direct --pipeline --dtype float64 --dimensions 9000 --tile 512 --require-workers 2 --repeats 1 --output results\two-nodes-2gib-9000.json
+```
+
+For the full case, check `sampled_correct` and confirm `worker_node_ids`
+contains both node IDs (the launcher generates the remote ID). Save both
+startup logs as evidence of the cap. The
+preflight estimates about 1.87 GiB of DSM objects for the pipeline. It checks
+aggregate free capacity, so placement and per-client quotas can still affect
+the outcome. Run on an idle cluster. The client uses disk-backed inputs and
+keeps a roughly 618 MiB output array while assembling the result.
+
+Compare against `C:\Python315\python.exe matrix_oom_test.py 9000`, which
+uses dense float64 inputs and output under a 2 GiB cap. This comparison tests
+the project's distributed, tiled workflow against that dense baseline.
+
 Run a small correctness workload first, then scale one dimension at a time. The matrix workload requires at least 3N²×4 bytes across input and output backing storage; distributed DSM additionally needs input tile copies, partial products, protocol buffers, and worker workspaces. Ensure aggregate node capacity and per-client quotas cover these allocations. Stop the client workload, then workers, then coordinator with Ctrl+C. The physical LAN procedure has not been executed on physical laptops in this session; do not report LAN scaling or speedup without collecting those measurements.
 
 ## Existing measurements and limits

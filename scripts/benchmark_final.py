@@ -1,4 +1,4 @@
-"""Reproducible float32 matrix benchmark; DSM modes use MatrixMultiplicationAdapter."""
+"""Reproducible matrix benchmark using MatrixMultiplicationAdapter for DSM."""
 from __future__ import annotations
 
 import argparse
@@ -47,18 +47,18 @@ class RssPeakSampler:
         return self.peak or _peak_rss()
 
 
-def generate(path: Path, n: int, seed: int, rows: int, tile: int) -> np.memmap:
-    out = np.lib.format.open_memmap(path, mode="w+", dtype=np.float32, shape=(n, n))
+def generate(path: Path, n: int, seed: int, rows: int, dtype: np.dtype) -> np.memmap:
+    out = np.lib.format.open_memmap(path, mode="w+", dtype=dtype, shape=(n, n))
     rng = np.random.default_rng(seed)
     for r in range(0, n, rows):
-        out[r:r + rows] = rng.standard_normal((min(rows, n-r), n), dtype=np.float32)
+        out[r:r + rows] = rng.standard_normal((min(rows, n-r), n), dtype=dtype)
     out.flush()
     return out
 
 
 def local_tiled(a, b, output: Path, tile: int) -> float:
     n = a.shape[0]
-    c = np.lib.format.open_memmap(output, mode="w+", dtype=np.float32, shape=(n, n))
+    c = np.lib.format.open_memmap(output, mode="w+", dtype=a.dtype, shape=(n, n))
     c[:] = 0
     started = perf_counter()
     for i in range(0, n, tile):
@@ -87,10 +87,15 @@ def main() -> int:
     p.add_argument("--max-pending", type=int, default=4)
     p.add_argument("--io-concurrency", type=int, default=1)
     p.add_argument("--require-workers", type=int, default=1)
+    p.add_argument("--dtype", choices=("float32", "float64"), default="float32")
+    p.add_argument("--pipeline", action="store_true", help="process one row of output tiles at a time on workers")
     p.add_argument("--poll-interval", type=float, default=0.05)
     p.add_argument("--input-access", choices=("direct", "mediated"), default="direct")
     p.add_argument("--scheduler", choices=("locality", "round_robin"), default="locality")
     a = p.parse_args()
+    dtype = np.dtype(a.dtype)
+    if a.pipeline and a.mode not in ("mediated", "direct", "optimized"):
+        p.error("--pipeline requires worker computation")
     if min(a.dimensions + [a.tile, a.repeats, a.generation_rows, a.max_pending, a.io_concurrency,
                            a.require_workers]) <= 0 or min(a.max_storage_gib, a.max_working_set_gib) <= 0:
         p.error("dimensions, tile, repeats, and generation rows must be positive")
@@ -98,8 +103,14 @@ def main() -> int:
     rows = []
     for n in a.dimensions:
         rss_sampler = RssPeakSampler().start()
-        estimate = 3 * n * n * 4
-        working_estimate = estimate + 4 * n**3 // a.tile
+        estimate = 3 * n * n * dtype.itemsize
+        inner_tiles = (n + a.tile - 1) // a.tile
+        if a.pipeline:
+            # Resident B, two A strips, and the current strip's reduction tree.
+            strip_bytes = min(a.tile, n) * n * dtype.itemsize
+            working_estimate = estimate // 3 + (2 + 2 * inner_tiles - 1) * strip_bytes
+        else:
+            working_estimate = estimate + dtype.itemsize * n**3 // a.tile
         if working_estimate > a.max_storage_gib * 1024**3 or working_estimate > a.max_working_set_gib * 1024**3:
             p.error(f"{n} needs an estimated {working_estimate / 1024**3:.2f} GiB including partial tiles; exceeds configured limit")
         preflight = None
@@ -109,8 +120,8 @@ def main() -> int:
         for rep in range(a.repeats):
             ap, bp = a.work_dir / f"a-{n}-{rep}.npy", a.work_dir / f"b-{n}-{rep}.npy"
             t0 = perf_counter()
-            aa = generate(ap, n, a.seed, a.generation_rows, a.tile)
-            bb = generate(bp, n, a.seed + 1, a.generation_rows, a.tile)
+            aa = generate(ap, n, a.seed, a.generation_rows, dtype)
+            bb = generate(bp, n, a.seed + 1, a.generation_rows, dtype)
             input_prepare = perf_counter() - t0
             cp = a.work_dir / f"c-{n}-{rep}.npy"
             mode_started = perf_counter()
@@ -145,13 +156,19 @@ def main() -> int:
                     adapter = MatrixMultiplicationAdapter(api, a.tile, compute_api, io_concurrency=a.io_concurrency)
                     try:
                         phase = perf_counter()
-                        w = await adapter.prepare_from_memmaps(ap, bp)
-                        stages["input_prepare_alloc_transfer_seal_s"] = perf_counter() - phase
-                        stages["adapter_chunking_s"] = adapter.timings.get("chunking", 0.0)
-                        phase = perf_counter()
-                        out = await adapter.execute(w)
-                        stages["schedule_and_compute_wall_s"] = perf_counter() - phase
-                        stages["worker_compute_sum_s"] = adapter.timings.get("processing", 0.0)
+                        if a.pipeline:
+                            result = await adapter.run_pipelined((aa, bb))
+                            stages["pipeline_wall_s"] = perf_counter() - phase
+                            np.save(cp, result)
+                            del result
+                        else:
+                            w = await adapter.prepare_from_memmaps(ap, bp)
+                            stages["input_prepare_alloc_transfer_seal_s"] = perf_counter() - phase
+                            stages["adapter_chunking_s"] = adapter.timings.get("chunking", 0.0)
+                            phase = perf_counter()
+                            out = await adapter.execute(w)
+                            stages["schedule_and_compute_wall_s"] = perf_counter() - phase
+                            stages["worker_compute_sum_s"] = adapter.timings.get("processing", 0.0)
                         new_results = list(compute_api._results.values()) if compute_api else []
                         telemetry["worker_task_count"] = len(new_results)
                         telemetry["worker_node_ids"] = sorted({result.node_id for result in new_results})
@@ -167,12 +184,13 @@ def main() -> int:
                         local_bytes = telemetry.get("local_read_bytes", 0.0)
                         remote_bytes = telemetry.get("remote_read_bytes", 0.0)
                         telemetry["locality_ratio"] = local_bytes / max(1.0, local_bytes + remote_bytes)
-                        phase = perf_counter()
-                        await adapter.collect_result_to_memmap(out, cp)
-                        stages["result_collection_s"] = perf_counter() - phase
-                        phase = perf_counter()
-                        await adapter.cleanup(w, out)
-                        stages["cleanup_s"] = perf_counter() - phase
+                        if not a.pipeline:
+                            phase = perf_counter()
+                            await adapter.collect_result_to_memmap(out, cp)
+                            stages["result_collection_s"] = perf_counter() - phase
+                            phase = perf_counter()
+                            await adapter.cleanup(w, out)
+                            stages["cleanup_s"] = perf_counter() - phase
                         wire_after = api.connection.stats()
                         for key in ("wire_bytes_sent", "wire_bytes_received", "requests_sent", "responses_received"):
                             telemetry[f"client_{key}"] = wire_after[key] - wire_before[key]
@@ -206,7 +224,7 @@ def main() -> int:
                     finally: await api.close()
                     return stages, telemetry
                 stages, telemetry = asyncio.run(run_remote())
-                compute = stages.get("schedule_and_compute_wall_s", 0.0)
+                compute = stages.get("schedule_and_compute_wall_s")
             elapsed = perf_counter() - t0
             got = np.load(cp, mmap_mode="r", allow_pickle=False)
             rng = np.random.default_rng(a.seed + rep + 42)
@@ -218,7 +236,8 @@ def main() -> int:
                             "input_prepare_s": input_prepare, "sampled_correct": True,
                             **(stages if a.mode not in ("native", "local_tiled") else {}),
                             **(telemetry if a.mode not in ("native", "local_tiled") else {})})
-        rows.append({"dimension": n, "tile": a.tile, "mode": a.mode, "dtype": "float32", "seed": a.seed,
+        rows.append({"dimension": n, "tile": a.tile, "mode": a.mode, "dtype": a.dtype, "seed": a.seed,
+                     "pipeline": a.pipeline,
                      "minimum_storage_bytes": estimate, "estimated_working_set_bytes": working_estimate,
                      "preflight": preflight, "median_s": statistics.median(x["end_to_end_s"] for x in samples),
                      "variability_s": max(x["end_to_end_s"] for x in samples)-min(x["end_to_end_s"] for x in samples),
@@ -271,7 +290,7 @@ async def _preflight(args, n: int, working_estimate: int) -> dict:
         if available < working_estimate:
             raise ValueError(f"preflight needs {working_estimate} bytes; cluster reports {available} free")
         max_node = max((int(node.total_memory) for node in nodes), default=0)
-        tile_bytes = min(args.tile, n) ** 2 * 4
+        tile_bytes = min(args.tile, n) ** 2 * np.dtype(args.dtype).itemsize
         if max_node < tile_bytes:
             raise ValueError(f"largest node capacity {max_node} is below one input tile ({tile_bytes})")
         return {"registered_nodes": len(nodes), "compute_workers": len(workers),

@@ -2,6 +2,12 @@ import sys
 import os
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
+if __name__ == "__main__" and os.getenv("DSM_WINDOWS_NODE_LIMIT_2GIB") == "1":
+    from matrix_oom_test import LIMIT_BYTES, apply_windows_process_memory_limit
+
+    _memory_job = apply_windows_process_memory_limit(LIMIT_BYTES)
+    print(f"[node] Windows process memory cap: {LIMIT_BYTES} bytes", flush=True)
+
 import asyncio
 import yaml
 import cv2

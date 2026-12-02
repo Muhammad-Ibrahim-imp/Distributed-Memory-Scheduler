@@ -37,8 +37,18 @@ if not exist ".venv-lan\Scripts\python.exe" (
   if errorlevel 1 exit /b 1
 )
 echo Checking project dependencies...
-".venv-lan\Scripts\python.exe" -m pip install -r requirements.txt
+".venv-lan\Scripts\python.exe" -m pip install -r requirements.txt pywin32
 if errorlevel 1 exit /b 1
+exit /b 0
+
+:experiment_worker_settings
+set "DSM_WINDOWS_NODE_LIMIT_2GIB=1"
+set "NODE_CAPACITY_BYTES=1610612736"
+set "NODE_COMPUTE_SLOTS=1"
+set "NODE_COMPUTE_MEMORY_BYTES=67108864"
+set "OPENBLAS_NUM_THREADS=1"
+set "OMP_NUM_THREADS=1"
+set "MKL_NUM_THREADS=1"
 exit /b 0
 
 :coordinator
@@ -98,9 +108,7 @@ set "DSM_TLS_SERVER_NAME=coordinator"
 set "NODE_ID=node-1"
 set "DSM_NODE_CERT_FILE=certs\nodes\node-1.pem"
 set "DSM_NODE_KEY_FILE=certs\nodes\node-1.key"
-set "NODE_CAPACITY_BYTES=4294967296"
-set "NODE_COMPUTE_SLOTS=2"
-set "NODE_COMPUTE_MEMORY_BYTES=67108864"
+call :experiment_worker_settings
 start "DSM Local Node" /D "%~dp0" cmd /k ".venv-lan\Scripts\python.exe scripts\node_main.py"
 echo.
 echo Coordinator setup is running. Keep both windows open.
@@ -140,9 +148,7 @@ set "DSM_TLS_SERVER_NAME=coordinator"
 set "NODE_ID=%NODE_ID%"
 set "DSM_NODE_CERT_FILE=certs\nodes\%NODE_ID%.pem"
 set "DSM_NODE_KEY_FILE=certs\nodes\%NODE_ID%.key"
-set "NODE_CAPACITY_BYTES=4294967296"
-set "NODE_COMPUTE_SLOTS=2"
-set "NODE_COMPUTE_MEMORY_BYTES=67108864"
+call :experiment_worker_settings
 ".venv-lan\Scripts\python.exe" scripts\node_main.py
 pause
 goto menu
