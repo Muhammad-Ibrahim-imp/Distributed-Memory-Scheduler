@@ -140,7 +140,7 @@ set "DSM_TLS_SERVER_NAME=coordinator"
 set "NODE_ID=%NODE_ID%"
 set "DSM_NODE_CERT_FILE=certs\nodes\%NODE_ID%.pem"
 set "DSM_NODE_KEY_FILE=certs\nodes\%NODE_ID%.key"
-set "NODE_CAPACITY_BYTES=268435456"
+set "NODE_CAPACITY_BYTES=4294967296"
 set "NODE_COMPUTE_SLOTS=2"
 set "NODE_COMPUTE_MEMORY_BYTES=67108864"
 ".venv-lan\Scripts\python.exe" scripts\node_main.py
