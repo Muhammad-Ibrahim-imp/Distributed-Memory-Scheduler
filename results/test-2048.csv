@@ -1,0 +1,2 @@
+dimension,tile,mode,dtype,seed,minimum_storage_bytes,estimated_working_set_bytes,preflight,median_s,variability_s,peak_rss_bytes,scheduler,requested_input_access,max_pending,poll_interval_s,io_concurrency,verification
+4096,2048,optimized,float32,817,201326592,335544320,"{'registered_nodes': 5, 'compute_workers': 5, 'reported_free_bytes': 21474836480, 'largest_node_bytes': 4294967296, 'required_working_set_bytes': 335544320}",13.979503600003227,0.0,418697216,locality,direct,4,0.05,1,sampled output cells

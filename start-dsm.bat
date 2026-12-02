@@ -100,7 +100,7 @@ set "DSM_NODE_CERT_FILE=certs\nodes\node-1.pem"
 set "DSM_NODE_KEY_FILE=certs\nodes\node-1.key"
 set "NODE_CAPACITY_BYTES=4294967296"
 set "NODE_COMPUTE_SLOTS=2"
-set "NODE_COMPUTE_MEMORY_BYTES=67108864"
+set "NODE_COMPUTE_MEMORY_BYTES=536870912"
 start "DSM Local Node" /D "%~dp0" cmd /k ".venv-lan\Scripts\python.exe scripts\node_main.py"
 echo.
 echo Coordinator setup is running. Keep both windows open.
@@ -142,7 +142,7 @@ set "DSM_NODE_CERT_FILE=certs\nodes\%NODE_ID%.pem"
 set "DSM_NODE_KEY_FILE=certs\nodes\%NODE_ID%.key"
 set "NODE_CAPACITY_BYTES=4294967296"
 set "NODE_COMPUTE_SLOTS=2"
-set "NODE_COMPUTE_MEMORY_BYTES=67108864"
+set "NODE_COMPUTE_MEMORY_BYTES=536870912"
 ".venv-lan\Scripts\python.exe" scripts\node_main.py
 pause
 goto menu
