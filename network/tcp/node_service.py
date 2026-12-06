@@ -53,7 +53,7 @@ class NodeService:
         self._stop = asyncio.Event()
         self._refresh_lock = asyncio.Lock()
 
-    async def run(self):
+    async def run(self, *, stop_after_disconnect=False):
         while not self._stop.is_set():
             try:
                 await self._connect_and_serve()
@@ -63,7 +63,11 @@ class NodeService:
             except (ConnectionError, OSError) as exc:
                 log_transfer("node_connection_failure", node_id=self.identity or self.label,
                              heartbeat_state="disconnected", error=type(exc).__name__)
+                if stop_after_disconnect and self.identity:
+                    return
                 print(f"[node] disconnected: {exc}; retry in 3s")
+            if stop_after_disconnect and self.identity:
+                return
             await asyncio.sleep(3)
 
     async def _connect_and_serve(self):

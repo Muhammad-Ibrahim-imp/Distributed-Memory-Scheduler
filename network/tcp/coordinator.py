@@ -8,7 +8,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 from common.protocol import dsm_pb2
-from common.types.errors import ObjectNotFoundError, TokenExpiredError, TokenInvalidError, DSMError
+from common.types.errors import ObjectNotFoundError, ObjectUnavailableError, TokenExpiredError, TokenInvalidError, DSMError
 from common.types.context import RequestContext
 from common.types.generation import CoordinatorGeneration
 from common.types.security import EventType, Result, Severity, TrustState
@@ -64,6 +64,7 @@ class CoordinatorServer:
         
         self.replay = ReplayGuard()
         self._server = None
+        self._accepted: set[Connection] = set()
         self._connections: dict[str, Connection] = {}
         self._identity_lock = asyncio.Lock()
         self._compute_tasks: dict[str, dict] = {}
@@ -82,9 +83,11 @@ class CoordinatorServer:
     async def stop(self):
         if self._server:
             self._server.close()
-            await self._server.wait_closed()
-        for conn in list(self._connections.values()):
+        # Python 3.12+ waits for client transports when closing the listener.
+        for conn in tuple(self._accepted):
             await conn.close()
+        if self._server:
+            await self._server.wait_closed()
 
     async def force_close_connection(self, identity: str) -> None:
         conn = self._connections.pop(identity, None)
@@ -93,7 +96,11 @@ class CoordinatorServer:
         self.registry.unregister(identity)
 
     async def _accept(self, reader, writer):
+        if self._server is not None and not self._server.is_serving():
+            writer.close()
+            return
         conn = Connection(reader, writer)
+        self._accepted.add(conn)
         
         # Extract IP for pre-auth rate limiting
         peer = writer.get_extra_info('peername')
@@ -110,6 +117,8 @@ class CoordinatorServer:
                 fingerprint = hashlib.sha256(cert).hexdigest()
 
         async def on_disconnect():
+            writer.close()
+            self._accepted.discard(conn)
             for identity, active_conn in list(self._connections.items()):
                 if active_conn is conn:
                     log_transfer("node_connection_closed", node_id=identity,
@@ -880,6 +889,8 @@ class NodeRouter:
                          heartbeat_state=("missing" if heartbeat_age is None else
                                           "fresh" if heartbeat_age <= 15 else "stale"),
                          error=type(exc).__name__, elapsed_ms=(time.perf_counter() - t0) * 1000)
+            if isinstance(exc, ConnectionError):
+                raise ObjectUnavailableError(f"Lost connection to worker {node_id}: {exc}") from exc
             raise
         self.registry.touch(node_id, rtt_ms=(time.perf_counter() - t0) * 1000.0)
         log_transfer("route_completed", **request_fields(envelope), node_id=node_id,

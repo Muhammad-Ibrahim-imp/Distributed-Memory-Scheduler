@@ -1,4 +1,7 @@
-# Distributed-Memory-Scheduler
+# MARS — Memory-Aware Resource Scheduler
+
+The Windows TUI guides you through local and LAN matrix multiplication. See the
+[MARS Windows guide](packaging/README.md) for setup and installer builds.
 
 ## 1. Project Goal
 

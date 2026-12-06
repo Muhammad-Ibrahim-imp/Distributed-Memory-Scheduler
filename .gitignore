@@ -12,6 +12,12 @@ __pycache__/
 # Virtual environments
 .venv/
 .venv-lan/
+.venv-mars/
+/build/
+/dist/
+/MARS.spec
+/matrix-a-10000.npy
+/matrix-b-10000.npy
 .test-tmp/
 venv/
 requirements-lan.txt
