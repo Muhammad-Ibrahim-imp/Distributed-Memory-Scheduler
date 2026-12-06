@@ -1,12 +1,12 @@
 @echo off
 setlocal EnableExtensions
 cd /d "%~dp0"
-title Distributed Memory Scheduler
+title MARS - Memory-Aware Resource Scheduler
 
 :menu
 cls
 echo ==============================================
-echo       Distributed Memory Scheduler
+echo       MARS - Memory-Aware Resource Scheduler
 echo ==============================================
 echo 1. Set up this laptop as coordinator + node
 echo 2. Create a remote node key/certificate package

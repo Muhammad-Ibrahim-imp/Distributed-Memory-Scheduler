@@ -313,6 +313,26 @@ async def test_compute_api_multiplies_and_reduces_blocks_on_worker():
     worker.close()
 
 
+async def test_streamed_matrix_accumulates_multiple_products_and_frees_tiles(tmp_path):
+    dsm = MockDSMAPI()
+    registry = HandlerRegistry()
+    register_matrix_handlers(registry)
+    worker = ComputeWorker("worker-1", registry, lambda _auth, _task: dsm, max_workers=2)
+    api = ComputeAPI([worker], security_context=object(), max_pending=2)
+    adapter = MatrixMultiplicationAdapter(dsm, block_size=5, compute_api=api, task_concurrency=2)
+    a, b = rand(13, 17, seed=31), rand(17, 11, seed=32)
+    left, right, output = (tmp_path / name for name in ("a.npy", "b.npy", "c.npy"))
+    np.save(left, a)
+    np.save(right, b)
+
+    try:
+        await adapter.run_memmaps_streamed(left, right, output)
+        np.testing.assert_allclose(np.load(output), a @ b, rtol=1e-10, atol=1e-10)
+        assert dsm.live_ids == set()
+    finally:
+        worker.close()
+
+
 async def test_identity(dsm):
     a = rand(37, 37, seed=5)
     result = await MatrixMultiplicationAdapter(dsm, block_size=10).run((a, np.eye(37)))

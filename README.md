@@ -1,4 +1,6 @@
-# Distributed-Memory-Scheduler
+# ![MARS - Memory-Aware Resource Scheduler](packaging/mars-wordmark.png)
+
+**MARS** stands for **Memory-Aware Resource Scheduler**.
 
 ## 1. Project Goal
 

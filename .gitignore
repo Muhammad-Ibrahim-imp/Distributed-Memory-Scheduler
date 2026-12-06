@@ -5,6 +5,10 @@
 M5-Implementation-Plan.md
 
 # Python bytecode and caches
+/build/
+/dist/
+/DSM-Matrix.spec
+/MARS.spec
 __pycache__/
 *.py[cod]
 .pytest_cache/

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="MARS (Memory-Aware Resource Scheduler) pools RAM across connected computers for memory-intensive applications.">
+  <meta name="theme-color" content="#040804">
+  <title>MARS | Memory-Aware Resource Scheduler</title>
+  <link rel="icon" type="image/svg+xml" href="mars-logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet">
+  <link href="site.css" rel="stylesheet">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="wrap header">
+    <a class="brand" href="#main" aria-label="MARS">M<span class="mark" aria-hidden="true"></span>RS</a>
+    <nav aria-label="Main navigation">
+      <a href="#how">How it works</a><a href="#adapters">Adapters</a>
+      <a class="btn btn-outline" href="#download">Get the installer</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="wrap hero-grid" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="kicker"><span></span> Memory-Aware Resource Scheduler</p>
+        <h1 id="hero-title"><span class="hero-line"><span>One job.</span></span> <span class="hero-line"><span>More RAM.</span></span></h1>
+        <p class="intro">Pool available RAM across computers on your local network so supported workloads can keep running when one machine runs short.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="#download">Get the Windows installer</a>
+          <a class="quiet" href="#how">See how it works <span aria-hidden="true">↓</span></a>
+        </div>
+      </div>
+      <figure class="demo">
+        <div class="terminal">
+          <div class="terminal-bar"><span><i aria-hidden="true">&gt;_</i> Command Prompt</span><span aria-hidden="true">— &nbsp; □ &nbsp; ×</span></div>
+          <pre aria-hidden="true" id="terminal-animation"></pre>
+          <pre class="sr-only" id="terminal-source">C:\work&gt;python scripts\windows_matrix_app.py
+
+1. Coordinator
+2. Node
+3. Exit
+Choose a role: 1</pre>
+        </div>
+        <figcaption><span>Matrix Multiplication app · CLI preview</span><button class="btn btn-ghost" type="button" id="replay" hidden>Replay</button></figcaption>
+      </figure>
+    </section>
+
+    <section class="pool" id="how" aria-labelledby="pool-title">
+      <div class="wrap pool-grid">
+        <div data-slide>
+          <p class="kicker"><span></span> How it works</p>
+          <h2 id="pool-title">Work within the RAM you already have.</h2>
+          <p>One computer coordinates the job. Connected nodes contribute available RAM, and the application adapter divides the workload into blocks the system can place across those nodes.</p>
+        </div>
+        <div class="topology" data-slide aria-label="A coordinator distributes work across two RAM nodes" role="img">
+          <div class="machine controller"><i aria-hidden="true">▦</i> Coordinator</div>
+          <div class="wires" aria-hidden="true"><span></span><span></span></div>
+          <div class="nodes">
+            <div class="machine"><i aria-hidden="true">▤</i> Node 1 <small>Available RAM</small></div>
+            <div class="machine"><i aria-hidden="true">▤</i> Node 2 <small>Available RAM</small></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap adapters" id="adapters" aria-labelledby="adapters-title">
+      <p class="kicker"><span></span> Application adapters</p>
+      <h2 id="adapters-title" data-slide>Built around the way your app works.</h2>
+      <div class="adapter-grid">
+        <article data-slide>
+          <div class="matrix-art" aria-hidden="true"><b></b><span>×</span><b></b><span>=</span><b></b></div>
+          <h3>Matrix Multiplication</h3>
+          <p>Multiply large Float64 matrices using blocks distributed across your network. Load two <code>.npy</code> inputs and save the result on the coordinator.</p>
+        </article>
+        <article data-slide>
+          <div class="matrix-art custom-art" aria-hidden="true"><span>[</span><b></b><span>]</span><i></i><span>+</span></div>
+          <h3>Custom adapters</h3>
+          <p>We build adapters around an application’s inputs, memory needs, and workload. Each adapter defines what can be split into blocks and how to assemble the result.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="download" id="download" aria-labelledby="download-title">
+      <div class="wrap download-grid">
+        <div data-slide><p class="kicker"><span></span> Windows release</p><h2 id="download-title">Start with matrix multiplication.</h2></div>
+        <div>
+          <p>Install the Matrix Multiplication app and adapter on each 64-bit Windows PC that will join the job. From the Start menu, open MARS and choose Coordinator or Node.</p>
+          <a class="btn btn-primary" href="installer/MARS-Setup.exe" download>Download Windows installer</a>
+          <p id="download-status">MARS-Setup.exe · Unsigned</p>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap footer-row"><a class="brand" href="#main" aria-label="MARS">M<span class="mark" aria-hidden="true"></span>RS</a><span>Memory-Aware Resource Scheduler</span></footer>
+</body>
+</html>

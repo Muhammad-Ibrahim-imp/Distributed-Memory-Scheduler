@@ -14,6 +14,7 @@ Timings (seconds) are kept in `self.timings`: chunking, processing, aggregation.
 from __future__ import annotations
 
 import asyncio
+from contextlib import aclosing
 import math
 import os
 import shutil
@@ -545,6 +546,61 @@ class MatrixMultiplicationAdapter(ApplicationAdapter):
             return await self.collect_result_to_memmap(outputs, output_path)
         finally:
             await self.cleanup(inputs, outputs)
+
+    async def run_memmaps_streamed(self, a_path, b_path, output_path) -> None:
+        """Accumulate distributed products directly into a file-backed result."""
+        inputs = await self.prepare_from_memmaps(a_path, b_path)
+        try:
+            a_ids, b_ids = self._index(inputs, "A"), self._index(inputs, "B")
+            a_meta = inputs.layout[a_ids[0, 0]]
+            b_meta = inputs.layout[b_ids[0, 0]]
+            rows, inner = a_meta["matrix_shape"]
+            columns = b_meta["matrix_shape"][1]
+            dtype = np.dtype(a_meta["dtype"])
+            block = self.block_size
+            result = np.lib.format.open_memmap(output_path, mode="w+", dtype=dtype,
+                                                  shape=(rows, columns))
+            def products():
+                for k in range(math.ceil(inner / block)):
+                    for i in range(math.ceil(rows / block)):
+                        for j in range(math.ceil(columns / block)):
+                            left, right = a_ids[i, k], b_ids[k, j]
+                            h, width = inputs.layout[left]["shape"]
+                            _, w = inputs.layout[right]["shape"]
+                            task_id = str(uuid4())
+                            yield ComputeTask(
+                                task_id, task_id, "matrix.multiply_block", (left, right),
+                                {"a_shape": [h, width], "b_shape": [width, w],
+                                 "dtype": dtype.name, "tile": [i, j]},
+                                estimated_memory_bytes=3 * (h * width + width * w + h * w) * dtype.itemsize,
+                            )
+
+            initialized = set()
+            try:
+                async with aclosing(self._run_bounded(products())) as pending:
+                    async for task, product in pending:
+                        try:
+                            if product.status is not TaskStatus.COMPLETED or len(product.output_object_ids) != 1:
+                                raise RuntimeError(f"matrix multiply task failed: {product.error or product.status}")
+                            i, j = task.parameters["tile"]
+                            h, w = task.parameters["a_shape"][0], task.parameters["b_shape"][1]
+                            tile = result[i * block:i * block + h, j * block:j * block + w]
+                            data = self._decode(await self.dsm.read(product.output_object_ids[0]),
+                                                {"shape": (h, w), "dtype": dtype})
+                            if (i, j) in initialized:
+                                tile += data
+                            else:
+                                tile[:] = data
+                                initialized.add((i, j))
+                            del tile, data
+                        finally:
+                            for object_id in product.output_object_ids:
+                                await self.dsm.free(object_id)
+                result.flush()
+            finally:
+                del result
+        finally:
+            await self.cleanup(inputs)
 
     @staticmethod
     def generate_memmap_matrix(

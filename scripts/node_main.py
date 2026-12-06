@@ -18,7 +18,7 @@ from application.image_processing.compute_handlers import register_image_handler
 from application.matrix_multiplication.compute_handlers import register_matrix_handlers
 from network.tcp.event_loop import run as run_event_loop
 
-async def main():
+async def main(*, stop_after_disconnect=False):
     cpu_threads = int(os.environ.get("NODE_CPU_THREADS", "1"))
     if cpu_threads <= 0:
         raise ValueError("NODE_CPU_THREADS must be positive")
@@ -97,7 +97,7 @@ async def main():
     )
     
     print(f"[node] starting {node_id} targeting {host}:{port}")
-    await service.run()
+    await service.run(stop_after_disconnect=stop_after_disconnect)
 
 if __name__ == "__main__":
     run_event_loop(main)

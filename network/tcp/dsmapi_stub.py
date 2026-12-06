@@ -7,17 +7,18 @@ import weakref
 from common.protocol import dsm_pb2
 from common.types.errors import RateLimitedError, TokenExpiredError
 from network.security.tls import client_context
-from network.tcp.connection import Connection
+from network.tcp.connection import Connection, DEFAULT_TIMEOUT
 from network.tcp.errors import code_to_error
 from common.transfer_diagnostics import log_transfer, request_fields
 
 
 class RemoteDSMAPI:
     def __init__(self, host, port, label, enrollment_secret, refresh_callback=None,
-                 server_hostname=None):
+                 server_hostname=None, *, request_timeout=DEFAULT_TIMEOUT):
         self.host, self.port = host, port
         self.label, self.enrollment_secret = label, enrollment_secret
         self.server_hostname = server_hostname or host
+        self.request_timeout = request_timeout
         self.identity: str | None = None
         self.token: str | None = None
         self.credential: str | None = None
@@ -154,7 +155,7 @@ class RemoteDSMAPI:
                          client_identity=self.identity or "",
                          pace_wait_ms=(time.perf_counter() - pace_started) * 1000,
                          retry=attempt)
-            resp = await self.connection.call(env)
+            resp = await self.connection.call(env, timeout=self.request_timeout)
             if resp.WhichOneof("payload") != "error":
                 return resp
             err = code_to_error(resp.error.code, resp.error.message)
