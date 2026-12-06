@@ -1,0 +1,113 @@
+[
+  {
+    "dimension": 12288,
+    "tile": 2048,
+    "mode": "optimized",
+    "dtype": "float32",
+    "seed": 817,
+    "minimum_storage_bytes": 1811939328,
+    "estimated_working_set_bytes": 5435817984,
+    "preflight": {
+      "registered_nodes": 5,
+      "compute_workers": 5,
+      "reported_free_bytes": 21474836480,
+      "largest_node_bytes": 4294967296,
+      "required_working_set_bytes": 5435817984
+    },
+    "median_s": 324.543795900001,
+    "variability_s": 0.0,
+    "peak_rss_bytes": 2549653504,
+    "scheduler": "locality",
+    "requested_input_access": "direct",
+    "max_pending": 4,
+    "poll_interval_s": 0.05,
+    "io_concurrency": 1,
+    "samples": [
+      {
+        "repetition": 0,
+        "end_to_end_s": 324.543795900001,
+        "compute_s": 249.8563342999987,
+        "input_prepare_s": 3.4593346000001475,
+        "sampled_correct": true,
+        "connect_s": 2.0689545999994152,
+        "input_prepare_alloc_transfer_seal_s": 39.61756230000174,
+        "adapter_chunking_s": 39.608152699998755,
+        "schedule_and_compute_wall_s": 249.8563342999987,
+        "worker_compute_sum_s": 249.85626590000174,
+        "result_collection_s": 11.528936800001247,
+        "cleanup_s": 17.837582600001042,
+        "worker_task_count": 396,
+        "worker_node_ids": [
+          "3914d350-a641-4bee-a2d9-25d4654ed57e",
+          "588be3cb-83cb-4f02-90dd-1544d58ecb7a",
+          "5dbf9dba-2b4c-458e-aa85-0bfedb0537b1",
+          "69841aba-0da6-4bb6-a9ca-3e1801475380",
+          "c5d90ff3-3b89-492e-9e4f-c202276d34d6"
+        ],
+        "local_read_count": 468.0,
+        "local_read_bytes": 7851737088.0,
+        "remote_read_count": 324.0,
+        "remote_read_bytes": 5435817984.0,
+        "cache_hit_count": 56.0,
+        "cache_miss_count": 412.0,
+        "cache_bytes_avoided": 939524096.0,
+        "dsm_requests": 1512.0,
+        "worker_execution_sum_s": 681.2465538978577,
+        "locality_ratio": 0.5909090909090909,
+        "client_wire_bytes_sent": 1208937960,
+        "client_wire_bytes_received": 604517868,
+        "client_requests_sent": 1623,
+        "client_responses_received": 1623,
+        "coordinator_node_wire_bytes": 25973585786,
+        "node_wire_bytes": {
+          "c5d90ff3-3b89-492e-9e4f-c202276d34d6": 5436357123,
+          "5dbf9dba-2b4c-458e-aa85-0bfedb0537b1": 5117506165,
+          "588be3cb-83cb-4f02-90dd-1544d58ecb7a": 4547026030,
+          "3914d350-a641-4bee-a2d9-25d4654ed57e": 4580632536,
+          "69841aba-0da6-4bb6-a9ca-3e1801475380": 6292063932
+        },
+        "node_resources": {
+          "c5d90ff3-3b89-492e-9e4f-c202276d34d6": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 0,
+            "cpu_percent": 15.1,
+            "available_memory_bytes": 4294967296,
+            "wire_bytes_delta": 5436357123
+          },
+          "5dbf9dba-2b4c-458e-aa85-0bfedb0537b1": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 150994944,
+            "cpu_percent": 2.4,
+            "available_memory_bytes": 4143972352,
+            "wire_bytes_delta": 5117506165
+          },
+          "588be3cb-83cb-4f02-90dd-1544d58ecb7a": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 16777216,
+            "cpu_percent": 3.1,
+            "available_memory_bytes": 4278190080,
+            "wire_bytes_delta": 4547026030
+          },
+          "3914d350-a641-4bee-a2d9-25d4654ed57e": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 0,
+            "cpu_percent": 3.7,
+            "available_memory_bytes": 4294967296,
+            "wire_bytes_delta": 4580632536
+          },
+          "69841aba-0da6-4bb6-a9ca-3e1801475380": {
+            "used_memory_bytes_before": 0,
+            "used_memory_bytes_after": 83886080,
+            "cpu_percent": 3.4,
+            "available_memory_bytes": 4211081216,
+            "wire_bytes_delta": 6292063932
+          }
+        },
+        "aggregate_node_used_bytes_before": 0,
+        "aggregate_node_used_bytes_after": 251658240,
+        "aggregate_node_cpu_percent": 5.54
+      }
+    ],
+    "verification": "sampled output cells"
+  }
+]
