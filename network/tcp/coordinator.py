@@ -8,7 +8,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 from common.protocol import dsm_pb2
-from common.types.errors import ObjectNotFoundError, TokenExpiredError, TokenInvalidError, DSMError
+from common.types.errors import ObjectNotFoundError, ObjectUnavailableError, TokenExpiredError, TokenInvalidError, DSMError
 from common.types.context import RequestContext
 from common.types.generation import CoordinatorGeneration
 from common.types.security import EventType, Result, Severity, TrustState
@@ -889,6 +889,8 @@ class NodeRouter:
                          heartbeat_state=("missing" if heartbeat_age is None else
                                           "fresh" if heartbeat_age <= 15 else "stale"),
                          error=type(exc).__name__, elapsed_ms=(time.perf_counter() - t0) * 1000)
+            if isinstance(exc, ConnectionError):
+                raise ObjectUnavailableError(f"Lost connection to worker {node_id}: {exc}") from exc
             raise
         self.registry.touch(node_id, rtt_ms=(time.perf_counter() - t0) * 1000.0)
         log_transfer("route_completed", **request_fields(envelope), node_id=node_id,

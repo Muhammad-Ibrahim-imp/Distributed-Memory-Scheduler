@@ -4,7 +4,19 @@ from unittest.mock import AsyncMock
 import pytest
 
 from common.protocol import dsm_pb2
-from network.tcp.coordinator import CoordinatorServer
+from common.types.errors import ObjectUnavailableError
+from network.tcp.coordinator import CoordinatorServer, NodeRouter
+
+
+async def test_route_reports_worker_disconnect_as_unavailable():
+    connection = SimpleNamespace(call=AsyncMock(side_effect=ConnectionError("connection closed")))
+    entry = SimpleNamespace(connection=connection, last_heartbeat=None)
+    router = NodeRouter(SimpleNamespace(get=lambda _: entry))
+    env = dsm_pb2.Envelope()
+    env.write.request_id = "write"
+
+    with pytest.raises(ObjectUnavailableError, match="Lost connection to worker node-2"):
+        await router.send("node-2", env)
 
 
 @pytest.mark.parametrize("seal_fails", [False, True])

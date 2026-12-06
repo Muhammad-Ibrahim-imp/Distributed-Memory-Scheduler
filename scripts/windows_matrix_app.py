@@ -509,13 +509,17 @@ def main():
             cap_working_set(int(limit))
             if role == "coordinator":
                 nodes, block, slots, *paths = arguments
-                from common.types.errors import DSMTimeoutError
+                from common.types.errors import DSMTimeoutError, ObjectUnavailableError
 
                 try:
                     asyncio.run(multiply(int(nodes), int(block), int(slots), *paths))
                 except* DSMTimeoutError:
                     print("A matrix transfer timed out. Check that both MARS windows are open "
                           "and the computers can still reach each other on the LAN.", flush=True)
+                    raise SystemExit(1) from None
+                except* (ObjectUnavailableError, ConnectionError) as failures:
+                    print(f"Matrix job stopped: {failures.exceptions[0]}", flush=True)
+                    print("Check the worker terminal for its last error, then start a new job.", flush=True)
                     raise SystemExit(1) from None
             elif role == "local":
                 multiply_local(*arguments, int(limit))
@@ -528,6 +532,9 @@ def main():
                 asyncio.run(run_node(stop_after_disconnect=True))
         except KeyboardInterrupt:
             return
+        except MemoryError:
+            print("MARS ran out of memory under the selected RAM cap.", flush=True)
+            raise SystemExit(1) from None
         finally:
             # Keep the Job Object handle alive through session cleanup.
             _ = job
