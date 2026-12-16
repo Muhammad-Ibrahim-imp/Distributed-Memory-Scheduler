@@ -5,13 +5,14 @@ import atexit
 from shutil import get_terminal_size
 from textwrap import wrap
 import ipaddress
+import json
 import os
 from pathlib import Path
 import secrets
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import perf_counter, sleep
 
 
 ROOT = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
@@ -107,7 +108,7 @@ def show_home():
     show("Start a job using your matrix files.", "muted", indent=3)
     print()
     show("2. Worker node", "lime")
-    show("Join a job using the coordinator's connection details.", "muted", indent=3)
+    show("Wait for a coordinator invitation.", "muted", indent=3)
     print()
     show("3. Exit", "lime")
     print()
@@ -150,6 +151,105 @@ def ask_ip(prompt):
             raise ValueError("enter a LAN IPv4 address.")
         return str(address)
     return ask(prompt, parse)
+
+
+def ask_worker_ips():
+    def parse(raw):
+        if not raw or raw.lower() == "local":
+            return []
+        addresses = []
+        for value in raw.replace(",", " ").split():
+            address = ipaddress.IPv4Address(value)
+            if address.is_loopback or address.is_unspecified or address.is_multicast or address.is_reserved:
+                raise ValueError("Enter LAN IPv4 addresses.")
+            if str(address) in addresses:
+                raise ValueError("Each worker address must be unique.")
+            addresses.append(str(address))
+        return addresses
+
+    return ask("Enter worker LAN IPv4 addresses separated by commas. Leave blank for this computer only.", parse)
+
+
+def session_ram_limit():
+    import psutil
+
+    available = psutil.virtual_memory().available // MIB
+    requested = os.environ.get("MARS_RAM_MIB")
+    if requested is not None:
+        try:
+            limit = int(requested)
+        except ValueError:
+            raise ValueError("MARS_RAM_MIB must be an integer in MiB.") from None
+        if not MIN_CAP // MIB <= limit <= available:
+            raise ValueError(f"MARS_RAM_MIB must be between {MIN_CAP // MIB} and {available}.")
+    else:
+        if available < MIN_CAP // MIB:
+            raise ValueError("At least 512 MiB of available RAM is required.")
+        limit = min(1536, max(MIN_CAP // MIB, available * 3 // 4))
+    return limit * MIB
+
+
+def coordinator_lan_address(worker):
+    import socket
+
+    # UDP connect selects the local route without sending application data.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+        route.connect((worker, 1))
+        address = ipaddress.IPv4Address(route.getsockname()[0])
+    if address.is_loopback or address.is_unspecified:
+        raise ValueError("Could not determine the coordinator's LAN address.")
+    return str(address)
+
+
+def automatic_tile(rows, inner, columns, nodes, limit):
+    requested = os.environ.get("MARS_TILE_SIZE")
+    if requested is not None:
+        candidates = [int(requested)]
+    else:
+        candidates = [512, 256, 1024, 128, 2048, 64, 4096, 8192]
+    for tile in candidates:
+        if tile < 1:
+            raise ValueError("MARS_TILE_SIZE must be positive.")
+        try:
+            return tile, distributed_plan(rows, inner, columns, nodes, limit, tile)
+        except ValueError:
+            if requested is not None:
+                raise
+    raise ValueError("No automatic tile size fits the RAM budget. Increase MARS_RAM_MIB or set MARS_TILE_SIZE.")
+
+
+def confirm_pairing(code):
+    show(f"Pairing code  /  {code}", "lime")
+    show("Compare this code with the worker terminal. Approve only if both codes match.", "muted")
+    return ask_yes_no("Do the codes match and do you trust this worker?")
+
+
+def ask_yes_no(prompt):
+    while True:
+        answer = read_line(paint(f"{prompt} [Y/N] ", "lime")).lower()
+        if answer in ("y", "n"):
+            return answer == "y"
+
+
+def matrix_file(label):
+    import numpy as np
+
+    while True:
+        path = file_path(f"Enter the path to matrix {label} (.npy).")
+        try:
+            if path.suffix.lower() != ".npy":
+                raise ValueError("Choose a .npy file.")
+            matrix = np.load(path, mmap_mode="r", allow_pickle=False)
+            if not isinstance(matrix, np.ndarray) or matrix.ndim != 2 or min(matrix.shape) < 1:
+                raise ValueError("Choose a nonempty two-dimensional matrix.")
+            if matrix.dtype.kind != "f" or matrix.dtype.itemsize != 8:
+                raise ValueError("Choose a float64 matrix.")
+            shape = matrix.shape
+            del matrix
+            show(f"Matrix {label}  /  {shape[0]} x {shape[1]}", "lime")
+            return path, shape
+        except (OSError, ValueError, EOFError) as exc:
+            show(f"! {exc}", "lime")
 
 
 def collect_steps(steps):
@@ -274,7 +374,7 @@ def read_pem(label, path):
         print(f"The {label} did not include an END line. Paste it again, or press q to cancel.")
 
 
-def start_session(directory, role, limit, host, node_id, secret, *arguments, port=PORT):
+def session_command(directory, role, limit, host, node_id, secret, *arguments, port=PORT):
     prefix = [sys.executable]
     if not getattr(sys, "frozen", False):
         prefix.append(str(Path(__file__).resolve()))
@@ -302,7 +402,7 @@ def start_session(directory, role, limit, host, node_id, secret, *arguments, por
         OMP_NUM_THREADS="4",
         MKL_NUM_THREADS="4",
     )
-    if role == "coordinator":
+    if role in ("coordinator", "coordinator-wait"):
         import yaml
 
         # This private session has one authenticated client issuing bounded requests.
@@ -312,132 +412,139 @@ def start_session(directory, role, limit, host, node_id, secret, *arguments, por
         session_config.write_text(yaml.safe_dump(config), encoding="utf-8")
         env["DSM_SECURITY_CONFIG"] = str(session_config)
         env["DSM_CLIENT_ENROLLMENT_SECRET"] = secrets.token_hex(32)
+    return [*prefix, "--matrix-session", role, str(limit), *map(str, arguments)], env
+
+
+def start_session(directory, role, limit, host, node_id, secret, *arguments, port=PORT):
+    command, env = session_command(directory, role, limit, host, node_id, secret, *arguments, port=port)
     sys.stdout.flush()
-    completed = subprocess.run(
-        [*prefix, "--matrix-session", role, str(limit), *map(str, arguments)],
-        cwd=directory, env=env,
-    )
+    completed = subprocess.run(command, cwd=directory, env=env)
     if completed.returncode:
         raise RuntimeError("The matrix session ended with an error.")
 
 
 def coordinator(directory):
-    import numpy as np
-    import socket
-    from scripts import gen_certs
-
-    def matrix_path(label, shape):
-        while True:
-            path = file_path(f"Paste the path to matrix {label} (a float64 .npy file shaped {shape}).")
-            if path.suffix.lower() == ".npy":
-                try:
-                    matrix = np.load(path, mmap_mode="r", allow_pickle=False)
-                    if isinstance(matrix, np.ndarray) and matrix.shape == shape and matrix.dtype.kind == "f" and matrix.dtype.itemsize == 8:
-                        return path
-                except (OSError, ValueError, EOFError):
-                    pass
-            print(f"Choose a readable float64 .npy file with shape {shape}.")
-
-    def b_rows(answers):
-        while True:
-            rows = ask_positive(f"Matrix B rows must match the {answers[3]} columns in matrix A.")
-            if rows == answers[3]:
-                return rows
-            print("Enter the matching number, or type b to change matrix A's columns.")
-
-    def run_plan(answers):
-        nodes, limit, rows, inner, _, columns, *_ = answers
-
-        def parse(raw):
-            tile = int(raw)
-            if tile < 1:
-                raise ValueError("Enter a tile size greater than zero.")
-            return tile, distributed_plan(rows, inner, columns, nodes, limit, tile)
-
-        tile, slots = ask("Enter the tile size in elements (for example, 512).", parse)
-        print(f"Optimized mode: {tile} x {tile} tiles, up to {slots} tasks in flight.")
-        return tile, slots
-
-    def output_path():
-        while True:
-            output = file_path("Where should MARS save the result? Enter a new .npy path.")
-            if output.suffix.lower() == ".npy" and not output.exists() and output.parent.is_dir():
-                return output
-            print("Choose an unused .npy filename in a folder that already exists.")
-
-    def connection(answers):
-        if answers[0] == 1:
-            with socket.socket() as listener:
-                listener.bind(("127.0.0.1", 0))
-                return listener.getsockname()
-        while True:
-            host = ask_ip("Enter this computer's LAN IPv4 address so workers can connect.")
-            try:
-                with socket.socket() as listener:
-                    listener.bind((host, PORT))
-                return host, PORT
-            except OSError:
-                print(f"MARS could not listen on {host}:{PORT}. Check the address and whether MARS is already running.")
+    from scripts import gen_certs, mars_pairing
 
     print()
-    show("COORDINATOR  /  START A JOB", "lime")
-    show("Have both matrix files ready.", "muted")
-    nodes, limit, _, _, _, _, a_path, b_path, (block, slots), output, (host, port) = collect_steps([
-        lambda _: ask_positive("How many computers will take part? Include this computer. Enter 1 to run locally."),
-        lambda _: ask_ram("How much RAM may MARS use on each computer (MiB)?"),
-        lambda _: ask_positive("How many rows does matrix A have?"),
-        lambda _: ask_positive("How many columns does matrix A have?"),
-        b_rows,
-        lambda _: ask_positive("How many columns does matrix B have?"),
-        lambda a: matrix_path("A", (a[2], a[3])),
-        lambda a: matrix_path("B", (a[4], a[5])),
-        run_plan,
-        lambda _: output_path(),
-        connection,
-    ])
+    show("COORDINATOR  /  CONNECT WORKERS", "lime")
+    addresses = ask_worker_ips()
+    limit = session_ram_limit()
+    show(f"RAM cap per computer  /  {limit // MIB} MiB", "muted")
+    import socket
+
+    host = "127.0.0.1"
+    with socket.socket() as listener:
+        listener.bind((host, 0))
+        port = listener.getsockname()[1]
+    if addresses:
+        try:
+            host = coordinator_lan_address(addresses[0])
+        except (OSError, ValueError):
+            host = ask_ip("Enter this coordinator's LAN IPv4 address.")
+        show(f"Coordinator address  /  {host}", "muted")
+        port = PORT
+        with socket.socket() as listener:
+            listener.bind((host, port))
+        if host in addresses:
+            raise ValueError("The worker list must exclude the coordinator's IP.")
+
     gen_certs.OUT = directory / "certs"
     gen_certs.initialize()
-    ca = gen_certs.load_ca()
+    ca_cert, ca_key = gen_certs.load_ca()
     secret = secrets.token_hex(32)
-    for number in range(2, nodes + 1):
-        node_id = f"node-{number}"
-        gen_certs.issue_node(node_id, *ca)
-        print(f"\n{node_id}")
-        print(f"Coordinator IP: {host}\nRAM (MiB): {limit // 1024**2}")
-        print(f"Enrollment secret: {secret}")
-        for name in (f"nodes/{node_id}.key", f"nodes/{node_id}.pem", "ca.pem"):
-            print(f"{name}\n{(gen_certs.OUT / name).read_text(encoding='ascii')}", end="")
-    start_session(directory, "coordinator", limit, host, "node-1", secret,
-                  nodes, block, slots, a_path, b_path, output, port=port)
+    count = len(addresses) + 1
+    job_file = directory / "job.json"
+    ready_file = directory / "ready"
+    command, env = session_command(directory, "coordinator-wait", limit, host, "node-1",
+                                   secret, count, job_file, port=port)
+    sys.stdout.flush()
+    process = subprocess.Popen(command, cwd=directory, env=env)
+    try:
+        for number, address in enumerate(addresses, start=2):
+            node_id = f"node-{number}"
+            while True:
+                show(f"Inviting {address} as {node_id}...", "lime")
+                try:
+                    accepted = mars_pairing.invite_worker(
+                        address, node_id, limit, secret, ca_cert, ca_key, confirm_pairing,
+                        display_code=lambda code: show(f"Pairing code  /  {code}", "lime"))
+                except (OSError, ValueError, KeyError) as exc:
+                    show(f"Pairing failed ({type(exc).__name__}). Check the worker and LAN access.", "lime")
+                    accepted = False
+                if accepted:
+                    break
+                if not ask_yes_no("Retry this worker?"):
+                    raise CancelSetup
+        show("Waiting for authenticated workers...", "muted")
+        deadline = perf_counter() + 180
+        while not ready_file.exists():
+            if process.poll() is not None:
+                raise RuntimeError("The coordinator stopped before workers connected.")
+            if perf_counter() > deadline:
+                raise RuntimeError("Timed out waiting for authenticated workers.")
+            sleep(0.2)
+        show(f"Connected and authenticated  /  {count} computer(s), including coordinator", "lime")
+        show("COORDINATOR  /  START A JOB", "lime")
+        a_path, (rows, inner) = matrix_file("A")
+        while True:
+            b_path, (b_rows, columns) = matrix_file("B")
+            if inner == b_rows:
+                break
+            show(f"Matrix B must have {inner} rows to multiply by matrix A.", "lime")
+
+        block, slots = automatic_tile(rows, inner, columns, count, limit)
+        show(f"Tile size  /  {block} elements", "muted")
+        default_output = a_path.with_name(a_path.stem + "-result.npy")
+        index = 2
+        while default_output.exists():
+            default_output = a_path.with_name(f"{a_path.stem}-result-{index}.npy")
+            index += 1
+        while True:
+            output = ask(f"Result path (Enter for {default_output}).",
+                         lambda raw: Path(raw.strip('"')).expanduser().resolve() if raw else default_output)
+            if output.suffix.lower() == ".npy" and not output.exists() and output.parent.is_dir():
+                break
+            show("Choose an unused .npy filename in a folder that already exists.", "lime")
+        if not ask_yes_no(f"Start multiplying {rows} x {inner} by {b_rows} x {columns}?"):
+            raise CancelSetup
+        if process.poll() is not None:
+            raise RuntimeError("The coordinator stopped before the job started.")
+        temporary = job_file.with_suffix(".tmp")
+        temporary.write_text(json.dumps([block, slots, str(a_path), str(b_path), str(output)]),
+                             encoding="utf-8")
+        temporary.replace(job_file)
+        if process.wait():
+            raise RuntimeError("The matrix session ended with an error.")
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait()
 
 
 def node(directory):
-    import re
-    def match(pattern, message):
-        def parse(value):
-            if not re.fullmatch(pattern, value):
-                raise ValueError(message)
-            return value
-        return parse
+    import psutil
+    from scripts import mars_pairing
 
-    certs = directory / "certs"
-    (certs / "nodes").mkdir(parents=True)
-    print()
-    show("WORKER  /  JOIN A JOB", "lime")
-    show("Keep the coordinator open and use the details for this worker.", "muted")
-    host, node_id, limit, secret, *_ = collect_steps([
-        lambda _: ask_ip("Enter the coordinator's LAN IPv4 address."),
-        lambda _: ask("Enter the node ID shown for this computer.", match(r"node-[1-9][0-9]*", "Use the node-N format.")),
-        lambda _: ask_ram("Enter the same RAM limit (MiB) shown by the coordinator."),
-        lambda _: ask("Paste the enrollment secret.", match(r"[0-9a-f]{64}", "Use the 64-character secret.")),
-        lambda a: read_pem("node key", certs / "nodes" / f"{a[1]}.key"),
-        lambda a: read_pem("node certificate", certs / "nodes" / f"{a[1]}.pem"),
-        lambda _: read_pem("CA certificate", certs / "ca.pem"),
-    ])
+    show("WORKER  /  WAIT FOR AN INVITATION", "lime")
+    show(f"Listening on TCP {mars_pairing.PAIR_PORT}. Keep this terminal open.", "muted")
+
+    def approve(peer, node_id, limit, code):
+        show(f"Coordinator with IP {peer} wants to connect to you as {node_id}.", "lime")
+        show(f"Requested RAM limit  /  {limit // MIB} MiB", "muted")
+        show(f"Pairing code  /  {code}", "lime")
+        show("Compare with the coordinator terminal before accepting.", "muted")
+        if limit > psutil.virtual_memory().available:
+            show("The requested RAM limit exceeds currently available memory.", "lime")
+            return False
+        return ask_yes_no("Connect?")
+
+    host, node_id, limit, secret = mars_pairing.accept_worker(directory, approve)
+    show("Enrollment credentials received. Connecting to the coordinator...", "muted")
     start_session(directory, "node", limit, host, node_id, secret)
 
 
-async def multiply(nodes, block, slots, a, b, output):
+async def multiply(nodes, block=None, slots=None, a=None, b=None, output=None, *, job_file=None):
     from application.matrix_multiplication.matrix_adapter import MatrixMultiplicationAdapter
     from compute import NetworkComputeAPI
     from network.tcp.dsmapi_stub import RemoteDSMAPI
@@ -467,6 +574,15 @@ async def multiply(nodes, block, slots, a, b, output):
                         raise ValueError("A joined node has the wrong RAM allocation. Restart and use the same cap.")
                     break
                 await asyncio.sleep(1)
+            if job_file is not None:
+                job_file = Path(job_file)
+                (job_file.parent / "ready").touch()
+                while not job_file.exists():
+                    await asyncio.sleep(0.2)
+                block, slots, a, b, output = json.loads(job_file.read_text(encoding="utf-8"))
+                stats = await api.get_cluster_stats()
+                if len(stats) != nodes or not all(item.compute_slots for item in stats):
+                    raise RuntimeError("A worker disconnected during setup. Start a new session.")
             print("Multiplying matrices...", flush=True)
             started = perf_counter()
             compute = NetworkComputeAPI(api, max_pending=slots, poll_interval=0.05,
@@ -495,12 +611,16 @@ def main():
             # Keep the Windows Job Object handle alive for the session.
             job = apply_windows_process_memory_limit(int(limit))
             cap_working_set(int(limit))
-            if role == "coordinator":
-                nodes, block, slots, *paths = arguments
+            if role in ("coordinator", "coordinator-wait"):
                 from common.types.errors import DSMTimeoutError, ObjectUnavailableError
 
                 try:
-                    asyncio.run(multiply(int(nodes), int(block), int(slots), *paths))
+                    if role == "coordinator-wait":
+                        nodes, job_file = arguments
+                        asyncio.run(multiply(int(nodes), job_file=job_file))
+                    else:
+                        nodes, block, slots, *paths = arguments
+                        asyncio.run(multiply(int(nodes), int(block), int(slots), *paths))
                 except* DSMTimeoutError:
                     print("A matrix transfer timed out. Check that both MARS windows are open "
                           "and the computers can still reach each other on the LAN.", flush=True)

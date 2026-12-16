@@ -3,29 +3,22 @@
 MARS stands for Memory-Aware Resource Scheduler.
 
 Install `MARS-Setup.exe` on each 64-bit Windows PC on the private LAN.
-Open **MARS** from Start. The installer adds a Windows
-Firewall rule for TCP 8443 on private networks for traffic from the local subnet.
+Open **MARS** from Start. The installer adds private-profile, local-subnet
+firewall rules for TCP 8443 (coordinator) and 8444 (worker pairing).
 
-Press Enter to submit an answer, then type B and press Enter to go back or
-type Q and press Enter to cancel setup. The terminal uses the MARS web palette
-when ANSI color is available. A lime cursor requires terminal support for
-cursor color changes. Set NO_COLOR for plain output. On narrow windows, the
-wordmark collapses to a text heading.
+1. Choose **Worker node** on each remote computer and leave it listening.
+2. Choose **Coordinator** on the computer with the matrices. Enter the remote
+   worker IPv4 addresses. MARS detects the coordinator address and selects
+   a shared RAM cap. Leave the list blank for a local-only job.
+3. Compare the pairing codes on both terminals over a trusted channel. Approve
+   on both sides only when the codes match and the request is expected. Each
+   worker generates its own private key. MARS handles certificate enrollment.
+4. After the authenticated worker count appears, enter both float64 NPY paths.
+   MARS reads and displays their dimensions, selects a tile size and suggests
+   an output path. Confirm multiplication.
 
-1. Choose **Coordinator** on the computer that owns the matrices. Enter the
-   total number of workers, including that computer, and the same RAM limit in
-   MiB for each worker. Enter both matrix shapes, the two float64 NPY paths,
-   and a tile size in elements, such as 512 for 512 × 512 tiles.
-   Choose a new output NPY path and enter the coordinator's
-   LAN IPv4 address for a multi-node job.
-2. Send each remote operator their printed node ID, RAM limit, enrollment
-   secret, private key, node certificate, and CA certificate, plus the
-   coordinator address. Share each private key directly with its intended
-   operator. Include the full BEGIN and END lines of each PEM.
-3. On every remote computer, choose **Node** and enter those values. The
-   coordinator waits for the selected number of workers before launching the
-   multiplication. The float64 result appears at the output path on the
-   coordinator.
+See `docs/MARS_TUI_CONNECTION.md` in the source repository for troubleshooting
+and source-based setup.
 
 MARS always uses optimized worker compute with direct local reads. Choosing
 one worker runs that same path on the coordinator. Choosing more workers
